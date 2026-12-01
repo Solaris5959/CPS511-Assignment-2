@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "drone.h"
+#include "tarmac.h"
 #include "camera_manager.h"
 #include "config.h"
 #include "renderer.h"
@@ -16,6 +17,7 @@ Model cubeModel;
 Model cylModel;
 Model coneModel;
 Model planeModel;
+Model tarmacModel;
 
 struct Building {
     Vector3 position;
@@ -60,7 +62,6 @@ void DrawNeighborhood(const std::vector<Building>& buildings, Model& cube, const
     }
 
     // --- 3. Package Yard ---
-    DrawModelWithWorldMatrix(cube, ParentChild(worldRoot, TRS({-8.0f, 0.04f, -22.0f}, {0, 1, 0}, 0.0f, {26.0f, 0.1f, 14.0f})), shader, Fade(LIGHTGRAY, 0.6f));
     DrawModelWithWorldMatrix(cube, ParentChild(worldRoot, TRS({-8.0f,  0, -29.0f}, {0, 1, 0}, 0.0f, {26.2f, 1.5f,  0.2f})), shader, DARKGRAY); 
     DrawModelWithWorldMatrix(cube, ParentChild(worldRoot, TRS({-21.0f, 0, -22.0f}, {0, 1, 0}, 0.0f, { 0.2f, 1.5f, 14.0f})), shader, DARKGRAY); 
     DrawModelWithWorldMatrix(cube, ParentChild(worldRoot, TRS({-13.1f, 0, -15.0f}, {0, 1, 0}, 0.0f, {16.2f, 1.5f,  0.2f})), shader, DARKGRAY); 
@@ -212,11 +213,20 @@ int main()
     coneModel = LoadModelFromMesh(GenMeshCone(1.0f, 1.0f, 20));         // Init primitive cone mesh
     planeModel = LoadModelFromMesh(GenMeshPlane(64.0f, 64.0f, 16, 16)); // Init primitive plane mesh
 
+    Mesh tarmacMesh = CreateTarmacMesh(
+        TARMAC_WIDTH, TARMAC_DEPTH,
+        TARMAC_COLS, TARMAC_ROWS,
+        TARMAC_TILE_U, TARMAC_TILE_V
+    );
+
+    tarmacModel = LoadModelFromMesh(tarmacMesh);
+
     // Render meshes with lighting shader
     cubeModel.materials[0].shader = lighting; 
     cylModel.materials[0].shader = lighting;  
     coneModel.materials[0].shader = lighting; 
     planeModel.materials[0].shader = lighting;
+    tarmacModel.materials[0].shader = lighting;
 
     shadows = LoadShaderFromMemory(shadowVs, shadowFs); // Initialize shadow shader
 
@@ -353,7 +363,15 @@ int main()
                 // Draw Buildings, Boxes, and border treeline
                 DrawNeighborhood(neighborhood, cubeModel, worldRoot, lighting);
                 DrawTreeline(cylModel, coneModel, worldRoot, lighting);
+                
+                Matrix tarmacLocal = TRS({TARMAC_POS.x, -0.002f, TARMAC_POS.z}, Vector3UnitY, 0.0f, UNIT_VECTOR);
+                DrawModelWithWorldMatrix(tarmacModel, ParentChild(worldRoot, tarmacLocal), lighting, COLOUR_TARMAC);
 
+                // Debug wireframe overlay (lifted slightly in +Y to prevent z-fighting)
+                rlEnableWireMode();
+                Matrix tarmacWireLocal = TRS({TARMAC_POS.x, 0.005f, TARMAC_POS.z}, Vector3UnitY, 0.0f, UNIT_VECTOR);
+                DrawModelWithWorldMatrix(tarmacModel, ParentChild(worldRoot, tarmacWireLocal), lighting, LIME);
+                rlDisableWireMode();
 
                 // Drone Bounding Box: DrawCube(Vector3Zero(), 3.7f, 2.6f, 5.0f, WHITE);
 

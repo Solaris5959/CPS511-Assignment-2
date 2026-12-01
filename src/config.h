@@ -25,6 +25,17 @@ namespace Config
     inline const float SPOTLIGHT_INNER_CUTOFF = cos(12.5f * DEG2RAD);
     inline const float SPOTLIGHT_OUTER_CUTOFF = cos(17.5f * DEG2RAD);
 
+    // Scene
+    // -- Tarmac
+    inline constexpr Vector3 TARMAC_POS   = {-8.0f, 0.0f, -22.0f};
+    inline constexpr float TARMAC_WIDTH   = 26.0f;  // X span: [-21.0, +5.0]
+    inline constexpr float TARMAC_DEPTH   = 14.0f;  // Z span: [-29.0, -15.0]
+    inline constexpr int TARMAC_COLS      = 13;     // >= 2 subdivisions along X (2.0 units/cell)
+    inline constexpr int TARMAC_ROWS      = 7;      // >= 2 subdivisions along Z (2.0 units/cell)
+    inline constexpr float TARMAC_TILE_U  = 6.5f;   // Repeats texture horizontally without stretching
+    inline constexpr float TARMAC_TILE_V  = 3.5f;   // Repeats texture vertically (matches 26:14 ratio)
+    inline const Color COLOUR_TARMAC      = (Color){90, 92, 96, 255};
+
     // Light Colours
     inline constexpr Vector3 LIGHT_COLOUR_DAY = {1.0f, 1.0f, 1.0f};      // Bright white sun
     inline constexpr Vector3 LIGHT_COLOUR_NIGHT = {0.1f, 0.15f, 0.3f};   // Dim, moody blue moonlight

@@ -11,6 +11,8 @@ extern Model cylModel;
 extern Model coneModel;
 extern Model planeModel;
 
+extern Model tarmacModel;
+
 inline const Color DAY_SHADOW = (Color){0, 50, 20, 255};    // Very dark green
 inline const Color NIGHT_SHADOW = (Color){2, 5, 10, 255};   // Pitch black with a slight blue tint
 inline Color activeShadowColour = DAY_SHADOW;
