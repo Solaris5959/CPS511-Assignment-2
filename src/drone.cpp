@@ -6,6 +6,7 @@
 #include "drone.h"
 #include "config.h"
 #include "renderer.h"
+#include "collision.h"
 
 using namespace Config;
 
@@ -71,7 +72,7 @@ void Drone::resetToOrigin() // Return drone to origin with 0 velocity
     onState = false;
 }
 
-void Drone::update() // Handle user input, drives movement and reset functionality
+void Drone::update(const std::vector<Collider> &colliders) // Handle user input, drives movement and reset functionality
 {
     if (IsKeyPressed(KEY_SPACE)) onState = !onState; // Toggle rotor spin
     if (IsKeyPressed(KEY_HOME)) resetToOrigin();
@@ -106,8 +107,13 @@ void Drone::update() // Handle user input, drives movement and reset functionali
         }
 
         // Yaw left or right
+        float prevYaw = yawAngle;
         if (IsKeyDown(KEY_Q)) yaw(YAW_SPEED * GetFrameTime());
         if (IsKeyDown(KEY_E)) yaw(-YAW_SPEED * GetFrameTime());
+        if (OverlapsAny(MakeDroneBox(position, yawAngle), colliders))
+        {
+            yawAngle = prevYaw;
+        }
     } else {
         // Add framerate independent gravity acceleration to current velocity
         velocity.y -= G * GetFrameTime();
@@ -117,10 +123,10 @@ void Drone::update() // Handle user input, drives movement and reset functionali
     rotorSpeed += (targetRotorSpeed - rotorSpeed) * 3.0f * GetFrameTime();
 
     // Update drone position based on updated instantaneous velocity 
-    updatePosition();
+    updatePosition(colliders);
 }
 
-void Drone::updatePosition() // Updates drone position and pitch/roll based on velocity
+void Drone::updatePosition(const std::vector<Collider> &colliders) // Updates drone position and pitch/roll based on velocity
 { 
     float dt = GetFrameTime();
 
@@ -153,7 +159,64 @@ void Drone::updatePosition() // Updates drone position and pitch/roll based on v
     Vector3 frameMovement = Vector3Scale(velocity, dt);
     position = Vector3Add(position, frameMovement);
 
-    if (position.y < DRONE_FLOOR) position.y = DRONE_FLOOR; // Clamp drone y to [0.0, inf)
+    // Compute current yaw-adjusted half-extents once for this frame
+    BoundingBox box = MakeDroneBox(position, yawAngle);
+    float halfX = (box.max.x - box.min.x) * 0.5f;
+    float halfZ = (box.max.z - box.min.z) * 0.5f;
+
+    // --- 1. Resolve X Axis ---
+    position.x += velocity.x * dt;
+    box = MakeDroneBox(position, yawAngle);
+    for (const auto &c : colliders)
+    {
+        if (AABBOverlap(box, c.box))
+        {
+            if (velocity.x > 0.0f)      position.x = c.box.min.x - halfX;
+            else if (velocity.x < 0.0f) position.x = c.box.max.x + halfX;
+            velocity.x = 0.0f;
+            box = MakeDroneBox(position, yawAngle);
+        }
+    }
+    // Map X boundary
+    if (position.x - halfX < -WORLD_HALF_BOUND) { position.x = -WORLD_HALF_BOUND + halfX; velocity.x = 0.0f; }
+    if (position.x + halfX >  WORLD_HALF_BOUND) { position.x =  WORLD_HALF_BOUND - halfX; velocity.x = 0.0f; }
+
+    // --- 2. Resolve Y Axis (Ground + Roofs + Ceilings) ---
+    position.y += velocity.y * dt;
+    box = MakeDroneBox(position, yawAngle);
+    for (const auto &c : colliders)
+    {
+        if (AABBOverlap(box, c.box))
+        {
+            if (velocity.y > 0.0f)      position.y = c.box.min.y - DRONE_TOP_EXT;
+            else if (velocity.y < 0.0f) position.y = c.box.max.y + DRONE_BOTTOM_EXT;
+            velocity.y = 0.0f;
+            box = MakeDroneBox(position, yawAngle);
+        }
+    }
+    // Explicit ground-plane collision test (y = 0)
+    if (box.min.y < 0.0f)
+    {
+        position.y = DRONE_BOTTOM_EXT;
+        velocity.y = 0.0f;
+    }
+
+    // --- 3. Resolve Z Axis ---
+    position.z += velocity.z * dt;
+    box = MakeDroneBox(position, yawAngle);
+    for (const auto &c : colliders)
+    {
+        if (AABBOverlap(box, c.box))
+        {
+            if (velocity.z > 0.0f)      position.z = c.box.min.z - halfZ;
+            else if (velocity.z < 0.0f) position.z = c.box.max.z + halfZ;
+            velocity.z = 0.0f;
+            box = MakeDroneBox(position, yawAngle);
+        }
+    }
+    // Map Z boundary
+    if (position.z - halfZ < -WORLD_HALF_BOUND) { position.z = -WORLD_HALF_BOUND + halfZ; velocity.z = 0.0f; }
+    if (position.z + halfZ >  WORLD_HALF_BOUND) { position.z =  WORLD_HALF_BOUND - halfZ; velocity.z = 0.0f; }
 
     // Decay velocity, independent of framerate
     float decayMultiplier = powf(PRESERVED_VELOCITY, dt);

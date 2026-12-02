@@ -6,8 +6,8 @@ namespace Config
     // Drone Movement (all per unit time)
     inline constexpr float YAW_SPEED = 50.0f;           // Speed of drone yaw
     inline constexpr float SPEED_INCREMENT = 5.0f;      // Acceleration of movement
-    inline constexpr float PRESERVED_VELOCITY = 0.10f;  // Percentage of current velocity to maintain in next movement
-    inline constexpr float MAX_SPEED = 5.0f;            // Maximum velocity vector len
+    inline constexpr float PRESERVED_VELOCITY = 0.15f;  // Percentage of current velocity to maintain in next movement
+    inline constexpr float MAX_SPEED = 10.0f;            // Maximum velocity vector len
 
     inline constexpr float MAX_PITCH = 30.0f;   // In local Z (degrees)
     inline constexpr float MAX_ROLL = 30.0f;    // In local X (degrees)
@@ -84,4 +84,11 @@ namespace Config
     inline constexpr Vector3 FIRST_PERSON_OFFSET = {0.0f, -0.5f, 0.0f};  // Camera position relative to drone position (Slightly below, technically inside chassis)
     inline constexpr Vector3 FIRST_PERSON_TARGET = {0.0f, -1.0, 0.0f}; // Point camera directly down, slightly forward (so not parallel to camera's `up` dir)
     inline constexpr float FIRST_PERSON_WIDTH = 1.0f;                  // Orthographic camera width for ground cam
+
+    // Collision
+    inline constexpr float DRONE_LOCAL_HALF_X = 1.85f;  // 3.70 total width across rotors
+    inline constexpr float DRONE_LOCAL_HALF_Z = 2.50f;  // 5.00 total length across rotors
+    inline constexpr float DRONE_BOTTOM_EXT   = DRONE_FLOOR; // 0.90 below chassis center (skid bottom)
+    inline constexpr float DRONE_TOP_EXT      = 0.35f;  // 0.35 above chassis center (exoframe top)
+    inline constexpr float WORLD_HALF_BOUND   = 32.0f;  // 64x64 map perimeter
 }

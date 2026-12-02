@@ -1,5 +1,7 @@
 #pragma once
 #include <raylib.h>
+#include <vector>
+#include "collision.h"
 
 /**
  * \class Drone
@@ -43,7 +45,7 @@ private:
      * configured value. If the drone is in an off state, instead does not decay at all,
      * to allow the drone to crash to the ground.
      */
-    void updatePosition();
+    void updatePosition(const std::vector<Collider> &colliders);
 
     /**
      * \brief Helper to draw drone chassis in context of drone coordinates.
@@ -185,7 +187,7 @@ public:
      * Independent of state, read for reset and on/off toggles, and ramp up/down rotor speed to
      * target derived by motion.
      */
-    void update();
+    void update(const std::vector<Collider> &colliders);
 
     /**
      * \brief Creates coordinate system for drone, calls helper draw functions to draw the entire drone.

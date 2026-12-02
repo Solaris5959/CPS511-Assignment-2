@@ -5,6 +5,7 @@
 
 #include "drone.h"
 #include "tarmac.h"
+#include "collision.h"
 #include "camera_manager.h"
 #include "config.h"
 #include "renderer.h"
@@ -24,6 +25,43 @@ struct Building {
     Color color;
     float faceDirZ; // 1.0f means faces +Z (down), -1.0f means faces -Z (up)
 };
+
+std::vector<Collider> BuildStaticColliders(const std::vector<Building> &buildings)
+{
+    std::vector<Collider> colliders;
+
+    // 1. The 8 Houses (sides + flat delivery roofs at y = 5.0)
+    for (const auto &b : buildings)
+    {
+        colliders.push_back({
+            MakeBoxFromCenterSize({b.position.x, 2.5f, b.position.z}, {8.0f, 5.0f, 6.0f}),
+            ColliderType::Building,
+            true // isDeliveryRoof
+        });
+    }
+
+    // 2. Package Yard Walls
+    colliders.push_back({ MakeBoxFromCenterSize({-8.0f,  0.0f, -29.0f}, {26.2f, 1.5f,  0.2f}), ColliderType::Wall });
+    colliders.push_back({ MakeBoxFromCenterSize({-21.0f, 0.0f, -22.0f}, { 0.2f, 1.5f, 14.0f}), ColliderType::Wall });
+    colliders.push_back({ MakeBoxFromCenterSize({-13.1f, 0.0f, -15.0f}, {16.2f, 1.5f,  0.2f}), ColliderType::Wall });
+    colliders.push_back({ MakeBoxFromCenterSize({  4.9f, 0.0f, -17.0f}, { 0.2f, 1.5f,  4.0f}), ColliderType::Wall });
+
+    // 3. Warehouse Body + Stepped Roof Tiers
+    colliders.push_back({ MakeBoxFromCenterSize({15.0f, 1.5f, -24.0f}, {20.0f, 3.0f, 10.0f}), ColliderType::Warehouse });
+    colliders.push_back({ MakeBoxFromCenterSize({15.0f, 3.1f, -24.0f}, {20.4f, 0.4f, 10.4f}), ColliderType::Warehouse });
+    colliders.push_back({ MakeBoxFromCenterSize({15.0f, 3.5f, -24.0f}, {19.0f, 0.6f,  9.0f}), ColliderType::Warehouse });
+    colliders.push_back({ MakeBoxFromCenterSize({15.0f, 3.9f, -24.0f}, {17.0f, 0.4f,  7.0f}), ColliderType::Warehouse });
+
+    // 4. Perimeter Treeline (matches DrawTreeline edges, leaving road gaps at z in [6, 18])
+    colliders.push_back({ MakeBoxFromCenterSize({  0.0f, 3.2f,  31.0f}, {64.0f, 6.4f,  2.0f}), ColliderType::Treeline });
+    colliders.push_back({ MakeBoxFromCenterSize({  0.0f, 3.2f, -31.0f}, {64.0f, 6.4f,  2.0f}), ColliderType::Treeline });
+    colliders.push_back({ MakeBoxFromCenterSize({-31.0f, 3.2f, -12.5f}, { 2.0f, 6.4f, 37.0f}), ColliderType::Treeline });
+    colliders.push_back({ MakeBoxFromCenterSize({-31.0f, 3.2f,  24.5f}, { 2.0f, 6.4f, 13.0f}), ColliderType::Treeline });
+    colliders.push_back({ MakeBoxFromCenterSize({ 31.0f, 3.2f, -12.5f}, { 2.0f, 6.4f, 37.0f}), ColliderType::Treeline });
+    colliders.push_back({ MakeBoxFromCenterSize({ 31.0f, 3.2f,  24.5f}, { 2.0f, 6.4f, 13.0f}), ColliderType::Treeline });
+
+    return colliders;
+}
 
 // Reusable drawing function for both Model and Shadow passes
 void DrawNeighborhood(const std::vector<Building>& buildings, Model& cube, const Matrix& worldRoot, Shader shader)
@@ -248,9 +286,12 @@ int main()
 
     int lightPosShadowLoc = GetShaderLocation(shadows, "lightPos");     // Pass global sunlight vector to shadow shader
 
+    int debugUVLoc = GetShaderLocation(lighting, "debugUV");
+
     bool isNight = false;       // Flag for nighttime scene
     bool spotlightOn = false;   // Flag for spotlight
     bool showControls = true;   // Flag for controls overlay
+    bool showColliders = false;
 
     // Set scene defaults
     float ambientIntensity = AMBIENT_STRENGTH;
@@ -280,6 +321,8 @@ int main()
         {{ 24.0f, 0.0f,  2.0f}, MAROON,    1.0f}
     };
 
+    std::vector<Collider> staticColliders = BuildStaticColliders(neighborhood);
+
     // Main Game Loop
     while (!WindowShouldClose())
     {
@@ -296,13 +339,15 @@ int main()
         // Controls visibility toggle
         if (IsKeyPressed(KEY_H)) showControls = !showControls;
 
+        if (IsKeyPressed(KEY_B)) showColliders = !showColliders;
+
         // Set scene variables depending on night vs. day scene
         ambientIntensity   = isNight ? (AMBIENT_STRENGTH * 0.2f) : AMBIENT_STRENGTH; 
         skyColour          = isNight ? DARKBLUE : SKYBLUE;
         activeShadowColour = isNight ? NIGHT_SHADOW : DAY_SHADOW;
         currentLightColour = isNight ? LIGHT_COLOUR_NIGHT : LIGHT_COLOUR_DAY;
 
-        drone.update();                                            // Step drone's state
+        drone.update(staticColliders);                                            // Step drone's state
         camera->update(drone.getPosition(), drone.getYawAngle());  // Update camera position relative to drone
         Vector3 currentCamPosition = camera->getCamera().position; // Get camera position for this frame
 
@@ -363,9 +408,15 @@ int main()
                 // Draw Buildings, Boxes, and border treeline
                 DrawNeighborhood(neighborhood, cubeModel, worldRoot, lighting);
                 DrawTreeline(cylModel, coneModel, worldRoot, lighting);
+
+                int uvMode = 1; // 0 = normal, 1 = UV gradient, 2 = checkerboard
+                SetShaderValue(lighting, debugUVLoc, &uvMode, SHADER_UNIFORM_INT);
                 
                 Matrix tarmacLocal = TRS({TARMAC_POS.x, -0.002f, TARMAC_POS.z}, Vector3UnitY, 0.0f, UNIT_VECTOR);
                 DrawModelWithWorldMatrix(tarmacModel, ParentChild(worldRoot, tarmacLocal), lighting, COLOUR_TARMAC);
+
+                uvMode = 0;
+                SetShaderValue(lighting, debugUVLoc, &uvMode, SHADER_UNIFORM_INT);
 
                 // Debug wireframe overlay (lifted slightly in +Y to prevent z-fighting)
                 rlEnableWireMode();
@@ -404,6 +455,16 @@ int main()
                 cylModel.materials[0].shader = lighting;
                 coneModel.materials[0].shader = lighting;
                 planeModel.materials[0].shader = lighting;
+
+                if (showColliders)
+                {
+                    for (const auto &c : staticColliders)
+                    {
+                        Color col = c.isDeliveryRoof ? YELLOW : RED;
+                        DrawBoundingBox(c.box, col);
+                    }
+                    DrawBoundingBox(MakeDroneBox(drone.getPosition(), drone.getYawAngle()), LIME);
+                }
 
             EndMode3D();
 

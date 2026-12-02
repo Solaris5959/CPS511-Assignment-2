@@ -12,6 +12,7 @@ uniform mat4 matModel;
 out vec3 fragPos;
 out vec3 fragNormal;
 out vec4 fragColor;
+out vec2 fragTexCoord;
 
 void main()
 {
@@ -22,6 +23,7 @@ void main()
     fragNormal = mat3(transpose(inverse(matModel))) * vertexNormal;
 
     fragColor = vertexColor;
+    fragTexCoord = vertexTexCoord;
     gl_Position = mvp * vec4(vertexPosition, 1.0);
 }
 )";
@@ -32,6 +34,7 @@ static const char *lightingFs = R"(
 in vec3 fragPos;
 in vec3 fragNormal;
 in vec4 fragColor;
+in vec2 fragTexCoord;
 
 out vec4 finalColor;
 
@@ -43,6 +46,8 @@ uniform float ambientStrength;
 uniform float specularStrength;
 uniform float shininess;
 uniform vec3 lightColor;
+
+uniform int debugUV;
 
 uniform vec3 spotLightPos;
 uniform vec3 spotLightDir;
@@ -57,6 +62,22 @@ void main()
     vec3 L = normalize(lightPos - fragPos);
     vec3 V = normalize(viewPos - fragPos);
     vec3 R = reflect(-L, N);
+
+    if (debugUV == 1)
+    {
+        // Wrap UVs into [0, 1) so tiled UVs > 1.0 don't clamp to solid yellow
+        vec2 uv = fract(fragTexCoord);
+        finalColor = vec4(uv.x, uv.y, 0.0, 1.0);
+        return;
+    }
+    else if (debugUV == 2)
+    {
+        // 2x2 black/white checker per UV tile to verify square aspect ratio
+        vec2 cell = floor(fragTexCoord * 2.0);
+        float checker = mod(cell.x + cell.y, 2.0);
+        finalColor = vec4(vec3(0.2 + 0.6 * checker), 1.0);
+        return;
+    }
 
     // Ambient
     vec3 ambient = ambientStrength * baseColor.rgb;
