@@ -9,6 +9,7 @@
 #include "camera_manager.h"
 #include "config.h"
 #include "renderer.h"
+#include "package.h"
 
 using namespace Config;
 
@@ -304,7 +305,20 @@ int main()
     CameraManager *camera = &thirdPersonCamera;
 
     // Initialize drone at world origin
-    Drone drone({0.0f, 0.0f, 0.0f});
+    Drone drone(DRONE_SPAWN_POS);
+
+    std::vector<package> packages = {
+        // Back row (Z = -24.5)
+        package({-16.0f, 0.30f, -24.5f}, {0.80f, 0.60f, 0.80f}, BROWN),
+        package({ -9.5f, 0.40f, -24.5f}, {1.20f, 0.80f, 0.70f}, ORANGE),
+        package({ -3.0f, 0.25f, -24.5f}, {0.70f, 0.50f, 1.10f}, BEIGE),
+
+        // Front row (Z = -19.5)
+        package({-16.0f, 0.35f, -19.5f}, {1.00f, 0.70f, 1.00f}, GOLD),
+        package({ -9.5f, 0.45f, -19.5f}, {1.40f, 0.90f, 0.80f}, MAROON),
+        package({ -3.0f, 0.28f, -19.5f}, {0.90f, 0.56f, 1.20f}, DARKBROWN)
+    };
+    int heldPackageId = -1;
 
     // Define the 8-house neighborhood layout (Scaled for 64x64 grid)
     std::vector<Building> neighborhood = {
@@ -347,7 +361,24 @@ int main()
         activeShadowColour = isNight ? NIGHT_SHADOW : DAY_SHADOW;
         currentLightColour = isNight ? LIGHT_COLOUR_NIGHT : LIGHT_COLOUR_DAY;
 
-        drone.update(staticColliders);                                            // Step drone's state
+        std::vector<Collider> frameColliders = staticColliders;
+        for (int i = 0; i < (int)packages.size(); ++i)
+        {
+            if (packages[i].isAttached()) continue;
+            frameColliders.push_back({ packages[i].getBoundingBox(), ColliderType::Package, false, i });
+        }
+
+        drone.update(frameColliders, heldPackageId);
+
+        float dt = std::min(GetFrameTime(), 0.05f);
+        for (int i = 0; i < (int)packages.size(); ++i)
+        {
+            if (packages[i].isAttached())
+                packages[i].followDrone(drone.getPosition(), drone.getYawAngle());
+            else if (packages[i].isFalling())
+                packages[i].updateFall(dt, frameColliders, i);
+        }
+        
         camera->update(drone.getPosition(), drone.getYawAngle());  // Update camera position relative to drone
         Vector3 currentCamPosition = camera->getCamera().position; // Get camera position for this frame
 
@@ -405,6 +436,8 @@ int main()
 
                 drone.Draw();   // Draw drone (with lighting shader)
 
+                for (const auto &pkg : packages) pkg.Draw(worldRoot);   // Draw packages
+
                 // Draw Buildings, Boxes, and border treeline
                 DrawNeighborhood(neighborhood, cubeModel, worldRoot, lighting);
                 DrawTreeline(cylModel, coneModel, worldRoot, lighting);
@@ -441,6 +474,8 @@ int main()
 
                 drone.Draw();           // Draw drone model as a shadow projected onto ground plane
 
+                for (const auto &pkg : packages) pkg.Draw(worldRoot); // Draw shadows of packages
+
                 // Draw shadows for buildings and boxes, maybe shadowmap?
                 // Draw Buildings, Boxes, and border treeline
                 DrawNeighborhood(neighborhood, cubeModel, worldRoot, lighting);
@@ -458,12 +493,19 @@ int main()
 
                 if (showColliders)
                 {
-                    for (const auto &c : staticColliders)
+                    for (const auto &c : frameColliders)
                     {
-                        Color col = c.isDeliveryRoof ? YELLOW : RED;
+                        Color col = (c.type == ColliderType::Package) ? SKYBLUE
+                                : (c.isDeliveryRoof ? YELLOW : RED);
                         DrawBoundingBox(c.box, col);
                     }
                     DrawBoundingBox(MakeDroneBox(drone.getPosition(), drone.getYawAngle()), LIME);
+
+                    auto parts = MakeDronePackageParts(drone.getYawAngle(), drone.getGrabberExtension());
+                    for (const auto &p : parts)
+                    {
+                        DrawBoundingBox(ToWorldBox(drone.getPosition(), p), MAGENTA);
+                    }
                 }
 
             EndMode3D();

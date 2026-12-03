@@ -15,6 +15,33 @@ inline float min(float a, float b)
     return (a < b) ? a : b;
 }
 
+static bool DroneCollidesWithWorld(Vector3 pos, float yawDeg, float grabberExt,
+                                   const std::vector<Collider> &colliders, int ignorePackageId)
+{
+    BoundingBox outer = ToWorldBox(pos, MakeDroneOuterRelativeBox(yawDeg));
+    auto parts = MakeDronePackageParts(yawDeg, grabberExt);
+
+    for (const auto &c : colliders)
+    {
+        if (c.type == ColliderType::Package)
+        {
+            if (c.id == ignorePackageId) continue;
+            // Broad phase: skip if outside outer drone box
+            if (!AABBOverlap(outer, c.box)) continue;
+            // Narrow phase: test upper deck + left jaw + right jaw
+            for (const auto &p : parts)
+            {
+                if (AABBOverlap(ToWorldBox(pos, p), c.box)) return true;
+            }
+        }
+        else
+        {
+            if (AABBOverlap(outer, c.box)) return true;
+        }
+    }
+    return false;
+}
+
 Drone::Drone(Vector3 startPosition) // Constructor, handles drone and primitives
 {
     position = startPosition;
@@ -78,7 +105,7 @@ void Drone::resetToOrigin() // Return drone to origin with 0 velocity
     onState = false;
 }
 
-void Drone::update(const std::vector<Collider> &colliders) // Handle user input, drives movement and reset functionality
+void Drone::update(const std::vector<Collider> &colliders, int ignorePackageId) // Handle user input, drives movement and reset functionality
 {
     if (IsKeyPressed(KEY_SPACE))
         onState = !onState; // Toggle rotor spin
@@ -142,6 +169,18 @@ void Drone::update(const std::vector<Collider> &colliders) // Handle user input,
         {
             yawAngle = prevYaw;
         }
+
+        // Widen / narrow gripper (Z widens, X narrows) with contact check
+        float prevExt = grabberExtension;
+        if (IsKeyDown(KEY_Z)) grabberExtension += GRABBER_SPEED * GetFrameTime();
+        if (IsKeyDown(KEY_X)) grabberExtension -= GRABBER_SPEED * GetFrameTime();
+        grabberExtension = std::clamp(grabberExtension, GRABBER_MIN_EXT, GRABBER_MAX_EXT);
+
+        if (grabberExtension != prevExt &&
+            DroneCollidesWithWorld(position, yawAngle, grabberExtension, colliders, ignorePackageId))
+        {
+            grabberExtension = prevExt; // Stop jaws at package contact
+        }
     }
     else
     {
@@ -156,7 +195,7 @@ void Drone::update(const std::vector<Collider> &colliders) // Handle user input,
     updatePosition(colliders);
 }
 
-void Drone::updatePosition(const std::vector<Collider> &colliders) // Updates drone position and pitch/roll based on velocity
+void Drone::updatePosition(const std::vector<Collider> &colliders, int ignorePackageId) // Updates drone position and pitch/roll based on velocity
 {
     float dt = std::min(GetFrameTime(), 0.05f); // Prevent tunneling on frame spikes
 
@@ -189,10 +228,9 @@ void Drone::updatePosition(const std::vector<Collider> &colliders) // Updates dr
     pitchAngle = std::clamp(targetPitch, -MAX_PITCH, MAX_PITCH);
     rollAngle = std::clamp(targetRoll, -MAX_ROLL, MAX_ROLL);
 
-    // Compute current yaw-adjusted half-extents once for this frame
-    BoundingBox box = MakeDroneBox(position, yawAngle);
-    float halfX = (box.max.x - box.min.x) * 0.5f;
-    float halfZ = (box.max.z - box.min.z) * 0.5f;
+    // Compute current bounding boxes
+    RelativeBox outerRel = MakeDroneOuterRelativeBox(yawAngle);
+    auto pkgParts = MakeDronePackageParts(yawAngle, grabberExtension);
     constexpr float SKIN_EPS = 0.001f;
 
     // Collision Detection
@@ -204,32 +242,42 @@ void Drone::updatePosition(const std::vector<Collider> &colliders) // Updates dr
         float targetX = oldX + dx;
         position.x = targetX;
 
-        BoundingBox swept = MakeDroneBox(position, yawAngle);
-        swept.min.x = std::min(oldX, targetX) - halfX;
-        swept.max.x = std::max(oldX, targetX) + halfX;
-
         bool hit = false;
-        for (const auto &c : colliders)
+        auto testPartX = [&](const RelativeBox &part, const BoundingBox &cBox)
         {
-            if (AABBOverlap(swept, c.box))
+            BoundingBox swept = ToWorldBox(position, part);
+            swept.min.x = std::min(oldX, targetX) + part.minX;
+            swept.max.x = std::max(oldX, targetX) + part.maxX;
+            if (AABBOverlap(swept, cBox))
             {
                 hit = true;
                 float snapX = (dx > 0.0f)
-                    ? (c.box.min.x - halfX - SKIN_EPS)
-                    : (c.box.max.x + halfX + SKIN_EPS);
-
-                // Clamp strictly inside [oldX, targetX] so a collider can never teleport the drone
+                    ? (cBox.min.x - part.maxX - SKIN_EPS)
+                    : (cBox.max.x - part.minX + SKIN_EPS);
                 if (dx > 0.0f) position.x = std::min(position.x, std::max(oldX, snapX));
                 else           position.x = std::max(position.x, std::min(oldX, snapX));
             }
+        };
+
+        for (const auto &c : colliders)
+        {
+            if (c.type == ColliderType::Package)
+            {
+                if (c.id == ignorePackageId) continue;
+                for (const auto &part : pkgParts) testPartX(part, c.box);
+            }
+            else
+            {
+                testPartX(outerRel, c.box);
+            }
         }
 
-        float minBoundX = -WORLD_HALF_BOUND + halfX;
-        float maxBoundX =  WORLD_HALF_BOUND - halfX;
+        float minBoundX = -WORLD_HALF_BOUND - outerRel.minX;
+        float maxBoundX =  WORLD_HALF_BOUND - outerRel.maxX;
         if (position.x < minBoundX) { position.x = minBoundX; hit = true; }
         if (position.x > maxBoundX) { position.x = maxBoundX; hit = true; }
 
-        if (OverlapsAny(MakeDroneBox(position, yawAngle), colliders))
+        if (DroneCollidesWithWorld(position, yawAngle, grabberExtension, colliders, ignorePackageId))
         {
             position.x = oldX;
             hit = true;
@@ -245,32 +293,42 @@ void Drone::updatePosition(const std::vector<Collider> &colliders) // Updates dr
         float targetY = oldY + dy;
         position.y = targetY;
 
-        BoundingBox swept = MakeDroneBox(position, yawAngle);
-        swept.min.y = std::min(oldY, targetY) - DRONE_BOTTOM_EXT;
-        swept.max.y = std::max(oldY, targetY) + DRONE_TOP_EXT;
-
         bool hit = false;
-        for (const auto &c : colliders)
+        auto testPartY = [&](const RelativeBox &part, const BoundingBox &cBox)
         {
-            if (AABBOverlap(swept, c.box))
+            BoundingBox swept = ToWorldBox(position, part);
+            swept.min.y = std::min(oldY, targetY) + part.minY;
+            swept.max.y = std::max(oldY, targetY) + part.maxY;
+            if (AABBOverlap(swept, cBox))
             {
                 hit = true;
                 float snapY = (dy > 0.0f)
-                    ? (c.box.min.y - DRONE_TOP_EXT - SKIN_EPS)
-                    : (c.box.max.y + DRONE_BOTTOM_EXT + SKIN_EPS);
-
+                    ? (cBox.min.y - part.maxY - SKIN_EPS)
+                    : (cBox.max.y - part.minY + SKIN_EPS);
                 if (dy > 0.0f) position.y = std::min(position.y, std::max(oldY, snapY));
                 else           position.y = std::max(position.y, std::min(oldY, snapY));
             }
-        }
+        };
 
-        if (position.y < DRONE_BOTTOM_EXT)
+        for (const auto &c : colliders)
         {
-            position.y = DRONE_BOTTOM_EXT;
-            hit = true;
+            if (c.type == ColliderType::Package)
+            {
+                if (c.id == ignorePackageId) continue;
+                for (const auto &part : pkgParts) testPartY(part, c.box);
+            }
+            else
+            {
+                testPartY(outerRel, c.box);
+            }
         }
 
-        if (OverlapsAny(MakeDroneBox(position, yawAngle), colliders))
+        float minBoundY = -WORLD_HALF_BOUND - outerRel.minY;
+        float maxBoundY =  WORLD_HALF_BOUND - outerRel.maxY;
+        if (position.y < minBoundY) { position.y = minBoundY; hit = true; }
+        if (position.y > maxBoundY) { position.y = maxBoundY; hit = true; }
+
+        if (DroneCollidesWithWorld(position, yawAngle, grabberExtension, colliders, ignorePackageId))
         {
             position.y = oldY;
             hit = true;
@@ -286,31 +344,42 @@ void Drone::updatePosition(const std::vector<Collider> &colliders) // Updates dr
         float targetZ = oldZ + dz;
         position.z = targetZ;
 
-        BoundingBox swept = MakeDroneBox(position, yawAngle);
-        swept.min.z = std::min(oldZ, targetZ) - halfZ;
-        swept.max.z = std::max(oldZ, targetZ) + halfZ;
-
         bool hit = false;
-        for (const auto &c : colliders)
+        auto testPartZ = [&](const RelativeBox &part, const BoundingBox &cBox)
         {
-            if (AABBOverlap(swept, c.box))
+            BoundingBox swept = ToWorldBox(position, part);
+            swept.min.z = std::min(oldZ, targetZ) + part.minZ;
+            swept.max.z = std::max(oldZ, targetZ) + part.maxZ;
+            if (AABBOverlap(swept, cBox))
             {
                 hit = true;
                 float snapZ = (dz > 0.0f)
-                    ? (c.box.min.z - halfZ - SKIN_EPS)
-                    : (c.box.max.z + halfZ + SKIN_EPS);
-
+                    ? (cBox.min.z - part.maxZ - SKIN_EPS)
+                    : (cBox.max.z - part.minZ + SKIN_EPS);
                 if (dz > 0.0f) position.z = std::min(position.z, std::max(oldZ, snapZ));
                 else           position.z = std::max(position.z, std::min(oldZ, snapZ));
             }
+        };
+
+        for (const auto &c : colliders)
+        {
+            if (c.type == ColliderType::Package)
+            {
+                if (c.id == ignorePackageId) continue;
+                for (const auto &part : pkgParts) testPartZ(part, c.box);
+            }
+            else
+            {
+                testPartZ(outerRel, c.box);
+            }
         }
 
-        float minBoundZ = -WORLD_HALF_BOUND + halfZ;
-        float maxBoundZ =  WORLD_HALF_BOUND - halfZ;
+        float minBoundZ = -WORLD_HALF_BOUND - outerRel.minZ;
+        float maxBoundZ =  WORLD_HALF_BOUND - outerRel.maxZ;
         if (position.z < minBoundZ) { position.z = minBoundZ; hit = true; }
         if (position.z > maxBoundZ) { position.z = maxBoundZ; hit = true; }
 
-        if (OverlapsAny(MakeDroneBox(position, yawAngle), colliders))
+        if (DroneCollidesWithWorld(position, yawAngle, grabberExtension, colliders, ignorePackageId))
         {
             position.z = oldZ;
             hit = true;

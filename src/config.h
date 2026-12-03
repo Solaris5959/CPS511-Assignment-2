@@ -91,4 +91,12 @@ namespace Config
     inline constexpr float DRONE_BOTTOM_EXT   = DRONE_FLOOR; // 0.90 below chassis center (skid bottom)
     inline constexpr float DRONE_TOP_EXT      = 0.35f;  // 0.35 above chassis center (exoframe top)
     inline constexpr float WORLD_HALF_BOUND   = 32.0f;  // 64x64 map perimeter
+
+    // Gripper & Packages
+    inline constexpr float GRABBER_MIN_EXT    = 0.15f; // Inner jaw gap = 0.45
+    inline constexpr float GRABBER_MAX_EXT    = 1.00f; // Inner jaw gap = 2.15
+    inline constexpr float GRABBER_SPEED      = 1.2f;  // Units per second (Z/X)
+    inline constexpr float DRONE_BELLY_EXT    = 0.34f; // Bottom of sliding struts below chassis center
+    inline constexpr float PACKAGE_FALL_SPEED = 4.0f;  // Constant drop speed on V release
+    inline constexpr Vector3 DRONE_SPAWN_POS  = {1.5f, 0.0f, -22.0f}; // Open pad on east side of tarmac
 }

@@ -32,42 +32,42 @@ private:
 
     /**
      * \brief Helper to apply velocity to current position and step tilt towards target.
-     * 
-     * Handles the framerate independent stepping of the drone, including rotor position, 
-     * drone position, velocity decay, map bounding, and pitch/roll. 
-     * 
+     *
+     * Handles the framerate independent stepping of the drone, including rotor position,
+     * drone position, velocity decay, map bounding, and pitch/roll.
+     *
      * Clamps velocity within max speed, and halts movement (zeroes velocity) if the
      * current velocity is low enough. Additionally pitches and yaws the drone proportional
      * to it's current velocity and negative yaw, which means it leans into lateral movements.
-     * 
+     *
      * Applies current velocity vector to drone's world position, ensures drone respects the
      * ground plane as a boundary on y, and then decays the drone's velocity by globally
      * configured value. If the drone is in an off state, instead does not decay at all,
      * to allow the drone to crash to the ground.
      */
-    void updatePosition(const std::vector<Collider> &colliders);
+    void updatePosition(const std::vector<Collider> &colliders, int ignorePackageId = -1);
 
     /**
      * \brief Helper to draw drone chassis in context of drone coordinates.
-     * 
+     *
      * \param droneWorld Parent Drone rotation and translation matrix
      */
     void DrawChassis(const Matrix &droneWorld);
 
     /**
      * \brief Helper to draw drone roll-cage/exo-frame in context of drone coordinates.
-     * 
+     *
      * \param droneWorld Parent Drone rotation and translation matrix
      */
     void DrawExoFrame(const Matrix &droneWorld);
 
     /**
      * \brief Helper to draw drone skids and grabbers in context of drone coordinates.
-     * 
-     * Draws the skids/legs of the drone, as well as the dynamic grabber arms 
+     *
+     * Draws the skids/legs of the drone, as well as the dynamic grabber arms
      * attached to them. Opening amount is driven by parameter, which is clamped
-     * by globally configured values so as to not break the model. 
-     * 
+     * by globally configured values so as to not break the model.
+     *
      * \param droneWorld Parent Drone rotation and translation matrix
      * \param grabberExtension Current offset of grabbers
      */
@@ -75,24 +75,24 @@ private:
 
     /**
      * \brief Helper to draw drone arms and rotors in context of drone coordinates.
-     * 
-     * Draws 4 arms and 2 sets of rotors per arm. Rotors rotate with their parent 
-     * shaft, in opposite directions to their neighbours (both laterally and 
+     *
+     * Draws 4 arms and 2 sets of rotors per arm. Rotors rotate with their parent
+     * shaft, in opposite directions to their neighbours (both laterally and
      * vertically).
-     * 
+     *
      * \param droneWorld Parent Drone rotation and translation matrix
      */
     void DrawArmsAndRotors(const Matrix &droneWorld);
 
     /**
      * \brief Helper to draw a set of 3 rotor blades at a given offset in Y.
-     * 
+     *
      * Draws the rotor blades given a parent world matrix and y offset. Applies
      * the scaling to create rotor shape, twists/rotates them about Z so they are
      * 'lifting' air in realistic ways, then offsets about the shaft and rotates
-     * them 0, 120, 240 degrees. 
+     * them 0, 120, 240 degrees.
      * \see DrawArmsAndRotors
-     * 
+     *
      * \param parentShaftWorld World coordinate system of parent rotor shaft
      * \param yOffset Offset to draw rotors relative to base of shaft cylModel
      */
@@ -187,20 +187,22 @@ public:
      * Independent of state, read for reset and on/off toggles, and ramp up/down rotor speed to
      * target derived by motion.
      */
-    void update(const std::vector<Collider> &colliders);
+    void update(const std::vector<Collider> &colliders, int ignorePackageId = -1);
 
     /**
      * \brief Creates coordinate system for drone, calls helper draw functions to draw the entire drone.
      *
-     * Given the drone's current yaw, pitch, roll, and position, create a combined transformation matrix 
+     * Given the drone's current yaw, pitch, roll, and position, create a combined transformation matrix
      * to be applied to every component of the drone. With that matrix, call the drawing helper functions and
-     * pass it in as the new world coordinates. This makes subsequent component in the heirarchy inherit 
+     * pass it in as the new world coordinates. This makes subsequent component in the heirarchy inherit
      * the transformations.
-     * 
+     *
      * \see DrawChassis(const Matrix &droneWorld)
      * \see DrawExoFrame(const Matrix &droneWorld)
      * \see void DrawGrabbers(const Matrix &droneWorld, float grabberExtension)
      * \see DrawArmsAndRotors(const Matrix &droneWorld)
      */
     void Draw();
+
+    float getGrabberExtension() const { return grabberExtension; }
 };
