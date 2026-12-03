@@ -25,8 +25,7 @@ public:
     void setAttached(bool state)
     {
         attached = state;
-        if (state)
-            falling = false;
+        if (state) falling = false;
     }
     void startFall()
     {
@@ -34,10 +33,10 @@ public:
         falling = true;
     }
 
-    // Yaw-aware world AABB (matches exact box when yaw == 0)
-    BoundingBox getBoundingBox() const;
+    // Exact upright OBB matching the rendered package
+    OBB getOBB() const;
 
-    // Keeps package seated directly under the drone chassis while carried
+    // Keeps package seated directly beneath the drone's chassis struts while carried
     void followDrone(Vector3 dronePos, float droneYaw);
 
     // Constant-speed vertical drop until bottom hits a roof, ground, or another package

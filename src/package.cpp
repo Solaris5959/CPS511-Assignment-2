@@ -1,5 +1,6 @@
 #include <raylib.h>
 #include <raymath.h>
+#include <algorithm>
 #include <cmath>
 
 #include "package.h"
@@ -13,18 +14,12 @@ package::package(Vector3 startingPos, Vector3 boxSize, Color boxColor, float sta
 {
 }
 
-BoundingBox package::getBoundingBox() const
+OBB package::getOBB() const
 {
-    float rad = yawAngle * DEG2RAD;
-    float c = fabsf(cosf(rad));
-    float s = fabsf(sinf(rad));
-    float halfX = (size.x * 0.5f) * c + (size.z * 0.5f) * s;
-    float halfZ = (size.x * 0.5f) * s + (size.z * 0.5f) * c;
-    float halfY = size.y * 0.5f;
-
     return {
-        {position.x - halfX, position.y - halfY, position.z - halfZ},
-        {position.x + halfX, position.y + halfY, position.z + halfZ}
+        position,
+        { size.x * 0.5f, size.y * 0.5f, size.z * 0.5f },
+        yawAngle
     };
 }
 
@@ -39,30 +34,31 @@ void package::followDrone(Vector3 dronePos, float droneYaw)
 
 void package::updateFall(float dt, const std::vector<Collider> &colliders, int selfId)
 {
-    if (!falling)
-        return;
+    if (!falling) return;
 
     float halfY = size.y * 0.5f;
     float oldY = position.y;
     float targetY = oldY - PACKAGE_FALL_SPEED * dt;
     position.y = targetY;
 
-    // Swept vertical box so the falling package never tunnels through a roof surface
-    BoundingBox swept = getBoundingBox();
-    swept.min.y = targetY - halfY;
-    swept.max.y = oldY + halfY;
+    OBB curOBB = getOBB();
+    float sweptMinY = targetY - halfY;
+    float sweptMaxY = oldY + halfY;
 
     bool landed = false;
     for (const auto &c : colliders)
     {
-        if (c.type == ColliderType::Package && c.id == selfId)
-            continue;
-        if (AABBOverlap(swept, c.box))
+        if (c.type == ColliderType::Package && c.id == selfId) continue;
+        if (!OBBOverlapXZ(curOBB, c.obb)) continue;
+
+        float cMinY = c.obb.center.y - c.obb.halfSize.y;
+        float cMaxY = c.obb.center.y + c.obb.halfSize.y;
+        if (sweptMinY < cMaxY && sweptMaxY > cMinY)
         {
-            float landY = c.box.max.y + halfY;
+            float landY = cMaxY + halfY;
             if (landY <= oldY + 0.01f)
             {
-                position.y = (position.y < landY) ? landY : position.y;
+                position.y = std::max(position.y, landY);
                 landed = true;
             }
         }
@@ -75,8 +71,7 @@ void package::updateFall(float dt, const std::vector<Collider> &colliders, int s
         landed = true;
     }
 
-    if (landed)
-        falling = false;
+    if (landed) falling = false;
 }
 
 void package::Draw(const Matrix &worldRoot) const

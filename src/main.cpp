@@ -35,31 +35,31 @@ std::vector<Collider> BuildStaticColliders(const std::vector<Building> &building
     for (const auto &b : buildings)
     {
         colliders.push_back({
-            MakeBoxFromCenterSize({b.position.x, 2.5f, b.position.z}, {8.0f, 5.0f, 6.0f}),
+            MakeOBBFromCenterSize({ b.position.x, 2.5f, b.position.z }, { 8.0f, 5.0f, 6.0f }),
             ColliderType::Building,
             true // isDeliveryRoof
         });
     }
 
     // 2. Package Yard Walls
-    colliders.push_back({ MakeBoxFromCenterSize({-8.0f,  0.0f, -29.0f}, {26.2f, 1.5f,  0.2f}), ColliderType::Wall });
-    colliders.push_back({ MakeBoxFromCenterSize({-21.0f, 0.0f, -22.0f}, { 0.2f, 1.5f, 14.0f}), ColliderType::Wall });
-    colliders.push_back({ MakeBoxFromCenterSize({-13.1f, 0.0f, -15.0f}, {16.2f, 1.5f,  0.2f}), ColliderType::Wall });
-    colliders.push_back({ MakeBoxFromCenterSize({  4.9f, 0.0f, -17.0f}, { 0.2f, 1.5f,  4.0f}), ColliderType::Wall });
+    colliders.push_back({ MakeOBBFromCenterSize({  -8.0f, 0.0f, -29.0f }, { 26.2f, 1.5f,  0.2f }), ColliderType::Wall });
+    colliders.push_back({ MakeOBBFromCenterSize({ -21.0f, 0.0f, -22.0f }, {  0.2f, 1.5f, 14.0f }), ColliderType::Wall });
+    colliders.push_back({ MakeOBBFromCenterSize({ -13.1f, 0.0f, -15.0f }, { 16.2f, 1.5f,  0.2f }), ColliderType::Wall });
+    colliders.push_back({ MakeOBBFromCenterSize({   4.9f, 0.0f, -17.0f }, {  0.2f, 1.5f,  4.0f }), ColliderType::Wall });
 
     // 3. Warehouse Body + Stepped Roof Tiers
-    colliders.push_back({ MakeBoxFromCenterSize({15.0f, 1.5f, -24.0f}, {20.0f, 3.0f, 10.0f}), ColliderType::Warehouse });
-    colliders.push_back({ MakeBoxFromCenterSize({15.0f, 3.1f, -24.0f}, {20.4f, 0.4f, 10.4f}), ColliderType::Warehouse });
-    colliders.push_back({ MakeBoxFromCenterSize({15.0f, 3.5f, -24.0f}, {19.0f, 0.6f,  9.0f}), ColliderType::Warehouse });
-    colliders.push_back({ MakeBoxFromCenterSize({15.0f, 3.9f, -24.0f}, {17.0f, 0.4f,  7.0f}), ColliderType::Warehouse });
+    colliders.push_back({ MakeOBBFromCenterSize({ 15.0f, 1.5f, -24.0f }, { 20.0f, 3.0f, 10.0f }), ColliderType::Warehouse });
+    colliders.push_back({ MakeOBBFromCenterSize({ 15.0f, 3.1f, -24.0f }, { 20.4f, 0.4f, 10.4f }), ColliderType::Warehouse });
+    colliders.push_back({ MakeOBBFromCenterSize({ 15.0f, 3.5f, -24.0f }, { 19.0f, 0.6f,  9.0f }), ColliderType::Warehouse });
+    colliders.push_back({ MakeOBBFromCenterSize({ 15.0f, 3.9f, -24.0f }, { 17.0f, 0.4f,  7.0f }), ColliderType::Warehouse });
 
     // 4. Perimeter Treeline (matches DrawTreeline edges, leaving road gaps at z in [6, 18])
-    colliders.push_back({ MakeBoxFromCenterSize({  0.0f, 3.2f,  31.0f}, {64.0f, 6.4f,  2.0f}), ColliderType::Treeline });
-    colliders.push_back({ MakeBoxFromCenterSize({  0.0f, 3.2f, -31.0f}, {64.0f, 6.4f,  2.0f}), ColliderType::Treeline });
-    colliders.push_back({ MakeBoxFromCenterSize({-31.0f, 3.2f, -12.5f}, { 2.0f, 6.4f, 37.0f}), ColliderType::Treeline });
-    colliders.push_back({ MakeBoxFromCenterSize({-31.0f, 3.2f,  24.5f}, { 2.0f, 6.4f, 13.0f}), ColliderType::Treeline });
-    colliders.push_back({ MakeBoxFromCenterSize({ 31.0f, 3.2f, -12.5f}, { 2.0f, 6.4f, 37.0f}), ColliderType::Treeline });
-    colliders.push_back({ MakeBoxFromCenterSize({ 31.0f, 3.2f,  24.5f}, { 2.0f, 6.4f, 13.0f}), ColliderType::Treeline });
+    colliders.push_back({ MakeOBBFromCenterSize({   0.0f, 3.2f,  31.0f }, { 64.0f, 6.4f,  2.0f }), ColliderType::Treeline });
+    colliders.push_back({ MakeOBBFromCenterSize({   0.0f, 3.2f, -31.0f }, { 64.0f, 6.4f,  2.0f }), ColliderType::Treeline });
+    colliders.push_back({ MakeOBBFromCenterSize({ -31.0f, 3.2f, -12.5f }, {  2.0f, 6.4f, 37.0f }), ColliderType::Treeline });
+    colliders.push_back({ MakeOBBFromCenterSize({ -31.0f, 3.2f,  24.5f }, {  2.0f, 6.4f, 13.0f }), ColliderType::Treeline });
+    colliders.push_back({ MakeOBBFromCenterSize({  31.0f, 3.2f, -12.5f }, {  2.0f, 6.4f, 37.0f }), ColliderType::Treeline });
+    colliders.push_back({ MakeOBBFromCenterSize({  31.0f, 3.2f,  24.5f }, {  2.0f, 6.4f, 13.0f }), ColliderType::Treeline });
 
     return colliders;
 }
@@ -155,10 +155,8 @@ void DrawTreeline(Model& cyl, Model& cone, const Matrix& worldRoot, Shader shade
 void DrawControls(bool show)
 {
     float scale = (float)SCREEN_HEIGHT / 1080.0f;
-    if (scale < 1.0f)
-        scale = 1.0f;
+    if (scale < 1.0f) scale = 1.0f;
 
-    // Dynamically scaled UI elements
     int headingSize = (int)(24 * scale);
     int textSize = (int)(18 * scale);
     int lineSpacing = (int)(26 * scale);
@@ -166,71 +164,50 @@ void DrawControls(bool show)
     int padding = (int)(20 * scale);
     int margin = (int)(15 * scale);
 
-    // Controls window, ripped from readme. Size scales on window size.
     if (show)
     {
-        // Proportional dimensions with a scaled minimum width
         int minWidth = (int)(350 * scale);
         int panelWidth = (SCREEN_WIDTH * 0.25f > minWidth) ? (int)(SCREEN_WIDTH * 0.25f) : minWidth;
-        int panelHeight = (int)(SCREEN_HEIGHT * 0.85f);
+        int panelHeight = (int)(SCREEN_HEIGHT * 0.90f);
 
-        // Higher Contrast Background: Dark gray/black with high opacity
         DrawRectangle(margin, margin, panelWidth, panelHeight, Fade(BLACK, 0.85f));
         DrawRectangleLines(margin, margin, panelWidth, panelHeight, RAYWHITE);
 
         int startX = margin + padding;
         int currentY = margin + padding;
 
-        // Title
         DrawText("DRONE CONTROLS\n(Press 'H' to hide)", startX, currentY, headingSize, YELLOW);
         currentY += sectionSpacing + lineSpacing;
 
-        // Movement
-        DrawText("Movement", startX, currentY, headingSize, RAYWHITE);
+        DrawText("Flight & Gripper", startX, currentY, headingSize, RAYWHITE);
         currentY += (headingSize + 5);
-        DrawText("- W: Move Drone Forward", startX + padding, currentY, textSize, LIGHTGRAY);
+        DrawText("- W/S/A/D: Move Horizontal", startX + padding, currentY, textSize, LIGHTGRAY);
         currentY += lineSpacing;
-        DrawText("- S: Move Drone Backward", startX + padding, currentY, textSize, LIGHTGRAY);
+        DrawText("- R/F: Move Up / Down", startX + padding, currentY, textSize, LIGHTGRAY);
         currentY += lineSpacing;
-        DrawText("- A: Move Drone Left", startX + padding, currentY, textSize, LIGHTGRAY);
+        DrawText("- Q/E: Yaw Left / Right", startX + padding, currentY, textSize, LIGHTGRAY);
         currentY += lineSpacing;
-        DrawText("- D: Move Drone Right", startX + padding, currentY, textSize, LIGHTGRAY);
+        DrawText("- Z/X: Widen / Narrow Gripper", startX + padding, currentY, textSize, LIGHTGRAY);
         currentY += lineSpacing;
-        DrawText("- R: Move Drone Up", startX + padding, currentY, textSize, LIGHTGRAY);
+        DrawText("- Space: Turn Rotors On/Off", startX + padding, currentY, textSize, LIGHTGRAY);
         currentY += lineSpacing;
-        DrawText("- F: Move Drone Down", startX + padding, currentY, textSize, LIGHTGRAY);
+        DrawText("- F1 / Home: Reset Drone", startX + padding, currentY, textSize, LIGHTGRAY);
         currentY += sectionSpacing;
 
-        // Rotation
-        DrawText("Rotation", startX, currentY, headingSize, RAYWHITE);
+        DrawText("Camera & Debug", startX, currentY, headingSize, RAYWHITE);
         currentY += (headingSize + 5);
-        DrawText("- Q: Yaw Drone Left", startX + padding, currentY, textSize, LIGHTGRAY);
+        DrawText("- C: First Person Cam", startX + padding, currentY, textSize, LIGHTGRAY);
         currentY += lineSpacing;
-        DrawText("- E: Yaw Drone Right", startX + padding, currentY, textSize, LIGHTGRAY);
-        currentY += sectionSpacing;
-
-        // Camera
-        DrawText("Camera", startX, currentY, headingSize, RAYWHITE);
-        currentY += (headingSize + 5);
-        DrawText("- C: Switch to First Person", startX + padding, currentY, textSize, LIGHTGRAY);
+        DrawText("- V: Third Person Cam", startX + padding, currentY, textSize, LIGHTGRAY);
         currentY += lineSpacing;
-        DrawText("- V: Switch to Third Person", startX + padding, currentY, textSize, LIGHTGRAY);
-        currentY += sectionSpacing;
-
-        // Environment & Toggles
-        DrawText("Environment & Toggles", startX, currentY, headingSize, RAYWHITE);
-        currentY += (headingSize + 5);
-        DrawText("- Z: Switch Day/Night", startX + padding, currentY, textSize, LIGHTGRAY);
+        DrawText("- N: Switch Day/Night", startX + padding, currentY, textSize, LIGHTGRAY);
         currentY += lineSpacing;
-        DrawText("- X: Toggle Spotlight", startX + padding, currentY, textSize, LIGHTGRAY);
+        DrawText("- M: Toggle Spotlight", startX + padding, currentY, textSize, LIGHTGRAY);
         currentY += lineSpacing;
-        DrawText("- Spacebar: Turn Drone On/Off", startX + padding, currentY, textSize, LIGHTGRAY);
-        currentY += lineSpacing;
-        DrawText("- Home: Reset Position", startX + padding, currentY, textSize, LIGHTGRAY);
+        DrawText("- B: Toggle OBB Wireframes", startX + padding, currentY, textSize, LIGHTGRAY);
     }
     else
     {
-        // Show a scaled hint when hidden
         int hintWidth = (int)(260 * scale);
         int hintHeight = (int)(40 * scale);
         DrawRectangle(margin, margin, hintWidth, hintHeight, Fade(BLACK, 0.85f));
@@ -361,11 +338,12 @@ int main()
         activeShadowColour = isNight ? NIGHT_SHADOW : DAY_SHADOW;
         currentLightColour = isNight ? LIGHT_COLOUR_NIGHT : LIGHT_COLOUR_DAY;
 
+        // Build per-frame OBB collider list (static scene + all unattached packages)
         std::vector<Collider> frameColliders = staticColliders;
         for (int i = 0; i < (int)packages.size(); ++i)
         {
             if (packages[i].isAttached()) continue;
-            frameColliders.push_back({ packages[i].getBoundingBox(), ColliderType::Package, false, i });
+            frameColliders.push_back({ packages[i].getOBB(), ColliderType::Package, false, i });
         }
 
         drone.update(frameColliders, heldPackageId);
@@ -496,15 +474,13 @@ int main()
                     for (const auto &c : frameColliders)
                     {
                         Color col = (c.type == ColliderType::Package) ? SKYBLUE
-                                : (c.isDeliveryRoof ? YELLOW : RED);
-                        DrawBoundingBox(c.box, col);
+                                  : (c.isDeliveryRoof ? YELLOW : RED);
+                        DrawOBBWireframe(c.obb, col);
                     }
-                    DrawBoundingBox(MakeDroneBox(drone.getPosition(), drone.getYawAngle()), LIME);
-
-                    auto parts = MakeDronePackageParts(drone.getYawAngle(), drone.getGrabberExtension());
-                    for (const auto &p : parts)
+                    DrawOBBWireframe(MakeDroneOuterOBB(drone.getPosition(), drone.getYawAngle()), LIME);
+                    for (const auto &p : MakeDronePackageOBBs(drone.getPosition(), drone.getYawAngle(), drone.getGrabberExtension()))
                     {
-                        DrawBoundingBox(ToWorldBox(drone.getPosition(), p), MAGENTA);
+                        DrawOBBWireframe(p, MAGENTA);
                     }
                 }
 
