@@ -323,10 +323,11 @@ void Drone::updatePosition(const std::vector<Collider> &colliders, int ignorePac
             }
         }
 
-        float minBoundY = -WORLD_HALF_BOUND - outerRel.minY;
-        float maxBoundY =  WORLD_HALF_BOUND - outerRel.maxY;
-        if (position.y < minBoundY) { position.y = minBoundY; hit = true; }
-        if (position.y > maxBoundY) { position.y = maxBoundY; hit = true; }
+        if (position.y < DRONE_BOTTOM_EXT)
+        {
+            position.y = DRONE_BOTTOM_EXT;
+            hit = true;
+        }
 
         if (DroneCollidesWithWorld(position, yawAngle, grabberExtension, colliders, ignorePackageId))
         {
