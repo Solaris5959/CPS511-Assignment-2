@@ -17,6 +17,7 @@
 
 using namespace Config;
 
+// Shared globals referenced by renderer.h, drone.cpp, and package.cpp
 Shader lighting;
 Shader shadows;
 Model cubeModel;
@@ -49,6 +50,25 @@ struct LaserScanState
     float progress = 0.0f;
 };
 
+// Cached uniform locations for the lighting and shadow shaders
+struct LightingUniforms
+{
+    int lightPosLoc = -1;
+    int viewPosLoc = -1;
+    int ambientLoc = -1;
+    int specularLoc = -1;
+    int shininessLoc = -1;
+    int lightColourLoc = -1;
+
+    int spotPosLoc = -1;
+    int spotDirLoc = -1;
+    int spotColorLoc = -1;
+    int spotInnerLoc = -1;
+    int spotOuterLoc = -1;
+
+    int lightPosShadowLoc = -1;
+};
+
 // Cached uniform locations for the laser scanner shader
 struct LaserUniforms
 {
@@ -60,12 +80,151 @@ struct LaserUniforms
     int bandHalfWidthLoc = -1;
 };
 
-// Builds all non-moving collision boxes (houses, yard walls, warehouse, and treeline border)
+// Bundles scene-owned shaders, textures, and render targets for clean init and teardown
+struct SceneAssets
+{
+    Shader laserShader;
+    Texture2D tarmacTex;
+    std::vector<Texture2D> packageTextures;
+    RenderTexture2D orthoTarget;
+};
+
+// Loads all shaders, models, procedural textures, and the offscreen pickup-camera texture
+SceneAssets InitSceneAssets()
+{
+    SceneAssets assets = {};
+
+    lighting = LoadShaderFromMemory(lightingVs, lightingFs);
+    shadows  = LoadShaderFromMemory(shadowVs, shadowFs);
+    assets.laserShader = LoadShaderFromMemory(lightingVs, laserFs);
+
+    cubeModel  = LoadModelFromMesh(GenMeshCube(1.0f, 1.0f, 1.0f));
+    cylModel   = LoadModelFromMesh(GenMeshCylinder(1.0f, 1.0f, 24));
+    coneModel  = LoadModelFromMesh(GenMeshCone(1.0f, 1.0f, 20));
+    planeModel = LoadModelFromMesh(GenMeshPlane(64.0f, 64.0f, 16, 16));
+
+    Mesh tarmacMesh = CreateTarmacMesh(
+        TARMAC_WIDTH, TARMAC_DEPTH,
+        TARMAC_COLS, TARMAC_ROWS,
+        TARMAC_TILE_U, TARMAC_TILE_V);
+    tarmacModel = LoadModelFromMesh(tarmacMesh);
+
+    packageModel = LoadModelFromMesh(CreatePackageBoxMesh());
+    CreateDroneChassisMeshes(droneBodyBaseModel, droneTopFaceModel, droneRearFaceModel);
+    monitorScreenModel = LoadModelFromMesh(CreateMonitorScreenMesh());
+
+    assets.tarmacTex  = CreateTarmacTexture();
+    droneTopDecalTex  = CreateDroneTopDecalTexture();
+    droneRearDecalTex = CreateDroneRearDecalTexture();
+
+    assets.packageTextures = {
+        CreatePackageTexture("R1", (Color){188, 146, 102, 255}, (Color){215, 190, 130, 255}),
+        CreatePackageTexture("G1", (Color){196, 152, 106, 255}, (Color){210, 120,  60, 255}),
+        CreatePackageTexture("B1", (Color){178, 138,  96, 255}, (Color){195, 175, 125, 255}),
+        CreatePackageTexture("Y1", (Color){192, 154, 104, 255}, (Color){185, 140,  70, 255}),
+        CreatePackageTexture("Y2", (Color){176, 132,  92, 255}, (Color){165,  70,  60, 255}),
+        CreatePackageTexture("G2", (Color){168, 126,  88, 255}, (Color){130,  95,  60, 255})
+    };
+
+    assets.orthoTarget = LoadRenderTexture(ORTHO_VIEW_SIZE, ORTHO_VIEW_SIZE);
+    return assets;
+}
+
+// Frees all models, textures, render targets, and shaders created at startup
+void UnloadSceneAssets(SceneAssets &assets)
+{
+    UnloadTexture(assets.tarmacTex);
+    UnloadTexture(droneTopDecalTex);
+    UnloadTexture(droneRearDecalTex);
+    for (auto &tex : assets.packageTextures) UnloadTexture(tex);
+
+    UnloadRenderTexture(assets.orthoTarget);
+
+    UnloadModel(packageModel);
+    UnloadModel(droneBodyBaseModel);
+    UnloadModel(droneTopFaceModel);
+    UnloadModel(droneRearFaceModel);
+    UnloadModel(monitorScreenModel);
+    UnloadModel(cubeModel);
+    UnloadModel(cylModel);
+    UnloadModel(coneModel);
+    UnloadModel(planeModel);
+    UnloadModel(tarmacModel);
+
+    UnloadShader(lighting);
+    UnloadShader(shadows);
+    UnloadShader(assets.laserShader);
+}
+
+// Looks up all lighting and shadow shader uniform locations once at startup
+LightingUniforms LoadLightingUniforms()
+{
+    LightingUniforms locs;
+    locs.lightPosLoc    = GetShaderLocation(lighting, "lightPos");
+    locs.viewPosLoc     = GetShaderLocation(lighting, "viewPos");
+    locs.ambientLoc     = GetShaderLocation(lighting, "ambientStrength");
+    locs.specularLoc    = GetShaderLocation(lighting, "specularStrength");
+    locs.shininessLoc   = GetShaderLocation(lighting, "shininess");
+    locs.lightColourLoc = GetShaderLocation(lighting, "lightColor");
+
+    locs.spotPosLoc   = GetShaderLocation(lighting, "spotLightPos");
+    locs.spotDirLoc   = GetShaderLocation(lighting, "spotLightDir");
+    locs.spotColorLoc = GetShaderLocation(lighting, "spotLightColor");
+    locs.spotInnerLoc = GetShaderLocation(lighting, "spotLightInnerCutOff");
+    locs.spotOuterLoc = GetShaderLocation(lighting, "spotLightOuterCutOff");
+
+    locs.lightPosShadowLoc = GetShaderLocation(shadows, "lightPos");
+    return locs;
+}
+
+// Looks up all laser scanner shader uniform locations once at startup
+LaserUniforms LoadLaserUniforms(Shader laserShader)
+{
+    LaserUniforms locs;
+    locs.pkgCenterLoc     = GetShaderLocation(laserShader, "pkgCenter");
+    locs.pkgHalfSizeLoc   = GetShaderLocation(laserShader, "pkgHalfSize");
+    locs.pkgAxisXLoc      = GetShaderLocation(laserShader, "pkgAxisX");
+    locs.pkgAxisZLoc      = GetShaderLocation(laserShader, "pkgAxisZ");
+    locs.scanProgressLoc  = GetShaderLocation(laserShader, "scanProgress");
+    locs.bandHalfWidthLoc = GetShaderLocation(laserShader, "bandHalfWidth");
+    return locs;
+}
+
+// Creates the 8-house neighborhood layout on both sides of the street - Generated by AI (allowed as per assignment instructions)
+std::vector<Building> CreateNeighborhood()
+{
+    return {
+        {{-12.0f, 0.0f, 22.0f}, MAROON,    -1.0f},
+        {{-24.0f, 0.0f, 22.0f}, DARKBLUE,  -1.0f},
+        {{-12.0f, 0.0f,  2.0f}, DARKGREEN,  1.0f},
+        {{-24.0f, 0.0f,  2.0f}, ORANGE,     1.0f},
+
+        {{ 12.0f, 0.0f, 22.0f}, ORANGE,    -1.0f},
+        {{ 24.0f, 0.0f, 22.0f}, DARKGREEN, -1.0f},
+        {{ 12.0f, 0.0f,  2.0f}, DARKBLUE,   1.0f},
+        {{ 24.0f, 0.0f,  2.0f}, MAROON,     1.0f}
+    };
+}
+
+// Spawns the 6 distinct, angled packages across the tarmac yard
+std::vector<package> CreateInitialPackages(const std::vector<Texture2D> &packageTextures)
+{
+    return {
+        package({-16.0f, 0.30f, -24.5f}, {0.80f, 0.60f, 0.80f}, packageTextures[0],  30.0f),
+        package({ -9.5f, 0.40f, -24.5f}, {1.20f, 0.80f, 0.70f}, packageTextures[1], 170.0f),
+        package({ -3.0f, 0.25f, -24.5f}, {0.70f, 0.50f, 1.10f}, packageTextures[2],   0.0f),
+
+        package({-16.0f, 0.35f, -19.5f}, {1.00f, 0.70f, 1.00f}, packageTextures[3],  45.0f),
+        package({ -9.5f, 0.45f, -19.5f}, {1.40f, 0.90f, 0.80f}, packageTextures[4], 120.0f),
+        package({ -3.0f, 0.28f, -19.5f}, {0.90f, 0.56f, 1.20f}, packageTextures[5], 143.0f)
+    };
+}
+
+// Builds all non-moving collision boxes (houses, yard walls, warehouse, treeline, and monitor)
 std::vector<Collider> BuildStaticColliders(const std::vector<Building> &buildings)
 {
     std::vector<Collider> colliders;
 
-    // 8 neighborhood houses (all marked as valid flat delivery roofs)
     for (const auto &b : buildings)
     {
         colliders.push_back({
@@ -102,6 +261,86 @@ std::vector<Collider> BuildStaticColliders(const std::vector<Building> &building
     });
 
     return colliders;
+}
+
+// Combines static world colliders with all unattached packages for the current frame
+std::vector<Collider> BuildFrameColliders(const std::vector<Collider> &staticColliders,
+                                          const std::vector<package> &packages)
+{
+    std::vector<Collider> frameColliders = staticColliders;
+    for (int i = 0; i < (int)packages.size(); ++i)
+    {
+        if (packages[i].isAttached()) continue;
+        frameColliders.push_back({packages[i].getOBB(), ColliderType::Package, false, i});
+    }
+    return frameColliders;
+}
+
+// Starts a laser scan on L when a package is detected and cancels it if the drone moves away
+void UpdateLaserScan(const Drone &drone, LaserScanState &laserScan)
+{
+    int detectedId = drone.getDetectedPackageId();
+    bool validDetectState = (!drone.isGrabbing() && drone.getHeldPackageId() == -1 && detectedId != -1);
+
+    if (IsKeyPressed(KEY_L) && validDetectState && !laserScan.active)
+    {
+        laserScan.active = true;
+        laserScan.packageId = detectedId;
+        laserScan.startTime = GetTime();
+        laserScan.progress = 0.0f;
+    }
+
+    if (laserScan.active)
+    {
+        double elapsed = GetTime() - laserScan.startTime;
+        if (!validDetectState || detectedId != laserScan.packageId || elapsed >= LASER_SCAN_DURATION)
+        {
+            laserScan.active = false;
+            laserScan.packageId = -1;
+            laserScan.progress = 0.0f;
+        }
+        else
+        {
+            laserScan.progress = (float)(elapsed / LASER_SCAN_DURATION);
+        }
+    }
+}
+
+// Sends sun lighting and on-drone spotlight values to the lighting shader for this frame
+void UpdateLightingUniforms(const LightingUniforms &locs,
+                            const Vector3 &lightPos,
+                            Drone &drone,
+                            bool isNight,
+                            bool spotlightOn)
+{
+    float ambientIntensity = isNight ? (AMBIENT_STRENGTH * 0.2f) : AMBIENT_STRENGTH;
+    Vector3 lightColour = isNight ? LIGHT_COLOUR_NIGHT : LIGHT_COLOUR_DAY;
+    activeShadowColour = isNight ? NIGHT_SHADOW : DAY_SHADOW;
+
+    SetShaderValue(lighting, locs.lightPosLoc, &lightPos, SHADER_UNIFORM_VEC3);
+    SetShaderValue(lighting, locs.ambientLoc, &ambientIntensity, SHADER_UNIFORM_FLOAT);
+    SetShaderValue(lighting, locs.specularLoc, &SPECULAR_STRENGTH, SHADER_UNIFORM_FLOAT);
+    SetShaderValue(lighting, locs.shininessLoc, &SHININESS, SHADER_UNIFORM_FLOAT);
+    SetShaderValue(lighting, locs.lightColourLoc, &lightColour, SHADER_UNIFORM_VEC3);
+
+    SetShaderValue(lighting, locs.spotInnerLoc, &SPOTLIGHT_INNER_CUTOFF, SHADER_UNIFORM_FLOAT);
+    SetShaderValue(lighting, locs.spotOuterLoc, &SPOTLIGHT_OUTER_CUTOFF, SHADER_UNIFORM_FLOAT);
+
+    Vector3 dronePos = drone.getPosition();
+    Matrix tiltMatrix  = MatrixRotate(Vector3UnitX, 20.0f * DEG2RAD);
+    Matrix yawMatrix   = MatrixRotate(Vector3UnitY, drone.getYawAngle() * DEG2RAD);
+    Matrix pitchMatrix = MatrixRotate(Vector3UnitX, drone.getPitchAngle() * DEG2RAD);
+    Matrix rollMatrix  = MatrixRotate(Vector3UnitZ, drone.getRollAngle() * DEG2RAD);
+
+    Matrix transform = MatrixMultiply(tiltMatrix, rollMatrix);
+    transform = MatrixMultiply(transform, pitchMatrix);
+    transform = MatrixMultiply(transform, yawMatrix);
+    Vector3 droneForward = Vector3Transform(Vector3UnitZ, transform);
+
+    Vector3 spotCol = spotlightOn ? SPOTLIGHT_COLOUR : Vector3{0.0f, 0.0f, 0.0f};
+    SetShaderValue(lighting, locs.spotColorLoc, &spotCol, SHADER_UNIFORM_VEC3);
+    SetShaderValue(lighting, locs.spotPosLoc, &dronePos, SHADER_UNIFORM_VEC3);
+    SetShaderValue(lighting, locs.spotDirLoc, &droneForward, SHADER_UNIFORM_VEC3);
 }
 
 // Draws the roads, 8 houses, package yard walls, and warehouse (used for both normal and shadow passes)
@@ -213,7 +452,6 @@ void DrawLaserScanOverlay(const package &pkg,
     Vector3 pkgPos  = pkg.getPosition();
     Vector3 pkgSize = pkg.getSize();
 
-    // Find the package's horizontal directions and the pickup camera's right direction
     float pkgRad = pkg.getYawAngle() * DEG2RAD;
     Vector2 pkgX = {cosf(pkgRad), -sinf(pkgRad)};
     Vector2 pkgZ = {sinf(pkgRad),  cosf(pkgRad)};
@@ -273,15 +511,13 @@ void DrawInWorldMonitor(const Matrix &worldRoot, Shader shader, const Texture2D 
 {
     Matrix monitorRoot = ParentChild(worldRoot, TRS(MONITOR_POS, Vector3UnitY, MONITOR_YAW * DEG2RAD, UNIT_VECTOR));
 
-    // Base plate, support post, and outer bezel casing
     DrawModelWithWorldMatrix(cubeModel, ParentChild(monitorRoot, TRS({0.0f, 0.10f, 0.0f}, Vector3UnitY, 0.0f, {3.2f, 0.20f, 1.20f})), shader, DARKGRAY);
     DrawModelWithWorldMatrix(cubeModel, ParentChild(monitorRoot, TRS({0.0f, 0.80f, 0.0f}, Vector3UnitY, 0.0f, {0.45f, 1.20f, 0.35f})), shader, COLOUR_MECHANICAL);
     DrawModelWithWorldMatrix(cubeModel, ParentChild(monitorRoot, TRS({0.0f, 3.40f, 0.0f}, Vector3UnitY, 0.0f, {4.30f, 4.30f, 0.36f})), shader, DARKGRAY);
 
-    // Skip the thin screen quad during the shadow pass since the casing already casts the shadow
     if (SHADOW_RENDER) return;
 
-    // Draw screen quad slightly proud of the bezel using Raylib's unlit default shader so it stays self-lit
+    // Draw screen slightly in front of the bezel using Raylib's unlit default shader so it stays self-lit
     Matrix screenWorld = ParentChild(monitorRoot, TRS({0.0f, 3.40f, 0.19f}, Vector3UnitY, 0.0f, {3.90f, 3.90f, 1.0f}));
     Color screenTint = (screenTex != nullptr) ? WHITE : (Color){25, 28, 32, 255};
     DrawModelWithWorldMatrix(monitorScreenModel, screenWorld, monitorScreenModel.materials[0].shader, screenTint, screenTex);
@@ -293,11 +529,10 @@ void DrawWorldScene(Drone &drone,
                     const std::vector<Building> &neighborhood,
                     const std::vector<Collider> &frameColliders,
                     const LaserScanState &laserScan,
-                    Shader laserShader,
+                    const SceneAssets &assets,
+                    const LightingUniforms &lightLocs,
                     const LaserUniforms &laserLocs,
                     const Vector3 &lightPos,
-                    int lightPosShadowLoc,
-                    const Texture2D &tarmacTex,
                     const Texture2D *monitorFeedTex,
                     bool showPackageOutlines,
                     bool showColliders)
@@ -309,19 +544,18 @@ void DrawWorldScene(Drone &drone,
     DrawModelWithWorldMatrix(planeModel, ParentChild(worldRoot, planeLocal), lighting, COLOUR_GROUND);
 
     drone.Draw(showPackageOutlines);
-
     for (const auto &pkg : packages) pkg.Draw(worldRoot);
 
     DrawNeighborhood(neighborhood, cubeModel, worldRoot, lighting);
     DrawTreeline(cylModel, coneModel, worldRoot, lighting);
 
     Matrix tarmacLocal = TRS({TARMAC_POS.x, -0.002f, TARMAC_POS.z}, Vector3UnitY, 0.0f, UNIT_VECTOR);
-    DrawModelWithWorldMatrix(tarmacModel, ParentChild(worldRoot, tarmacLocal), lighting, WHITE, &tarmacTex);
+    DrawModelWithWorldMatrix(tarmacModel, ParentChild(worldRoot, tarmacLocal), lighting, WHITE, &assets.tarmacTex);
 
     DrawInWorldMonitor(worldRoot, lighting, monitorFeedTex);
 
     /* Shadow pass */
-    SetShaderValue(shadows, lightPosShadowLoc, &lightPos, SHADER_UNIFORM_VEC3);
+    SetShaderValue(shadows, lightLocs.lightPosShadowLoc, &lightPos, SHADER_UNIFORM_VEC3);
 
     SHADOW_RENDER = true;
     rlDisableDepthMask();
@@ -344,7 +578,7 @@ void DrawWorldScene(Drone &drone,
                              laserScan.progress,
                              drone.getYawAngle(),
                              worldRoot,
-                             laserShader,
+                             assets.laserShader,
                              laserLocs);
     }
 
@@ -399,7 +633,6 @@ void DrawOrthoViewportAndControls(const RenderTexture2D &orthoTarget,
     const int headerY = margin;
     const int viewY   = headerY + headerH;
 
-    // Pick a status badge matching the drone's current pickup state
     const char *badgeText = nullptr;
     Color badgeColor = RAYWHITE;
     if (drone.isGrabbing())
@@ -492,142 +725,101 @@ void DrawOrthoViewportAndControls(const RenderTexture2D &orthoTarget,
     DrawRectangleLinesEx({(float)panelX, (float)headerY, (float)viewW, (float)(headerH + viewH + drawerH)}, 2.0f, borderCol);
 }
 
+// Draws the bottom status prompt telling the user what pickup, scan, or drop action is ready
+void DrawStatusBanner(const Drone &drone,
+                      const LaserScanState &laserScan,
+                      const std::vector<package> &packages,
+                      const std::vector<Collider> &staticColliders)
+{
+    const char *statusText = nullptr;
+    Color statusColor = RAYWHITE;
+
+    if (drone.isGrabbing())
+    {
+        statusText = "AUTO-GRABBING PACKAGE...";
+        statusColor = ORANGE;
+    }
+    else if (laserScan.active)
+    {
+        statusText = "SCANNING PACKAGE TOP...";
+        statusColor = RED;
+    }
+    else if (drone.getHeldPackageId() != -1)
+    {
+        DropStatus ds = drone.getDropStatus(packages, staticColliders);
+        if (ds == DropStatus::Ready)
+        {
+            statusText = "OVER DELIVERY ROOF - PRESS [V] TO DROP";
+            statusColor = LIME;
+        }
+        else if (ds == DropStatus::TooLow)
+        {
+            statusText = "ASCEND SLIGHTLY ABOVE ROOF TO DROP [V]";
+            statusColor = YELLOW;
+        }
+        else
+        {
+            statusText = "PACKAGE SECURED - FLY OVER A HOUSE ROOF";
+            statusColor = GREEN;
+        }
+    }
+    else if (drone.getDetectedPackageId() != -1)
+    {
+        statusText = "PACKAGE DETECTED - [L] LASER SCAN | [G] AUTO-GRAB";
+        statusColor = RED;
+    }
+
+    if (!statusText) return;
+
+    int fontSize = 20;
+    int textW = MeasureText(statusText, fontSize);
+    int boxW = textW + 30;
+    int boxX = (SCREEN_WIDTH - boxW) / 2;
+    int boxY = SCREEN_HEIGHT - 55;
+    DrawRectangle(boxX, boxY, boxW, 38, Fade(BLACK, 0.8f));
+    DrawRectangleLines(boxX, boxY, boxW, 38, statusColor);
+    DrawText(statusText, boxX + 15, boxY + 9, fontSize, statusColor);
+}
+
 int main()
 {
     InitWindow(SCREEN_WIDTH, SCREEN_HEIGHT, "CPS511 - Drone Simulator");
     SetTargetFPS(60);
 
-    // Load shaders
-    lighting = LoadShaderFromMemory(lightingVs, lightingFs);
-    shadows  = LoadShaderFromMemory(shadowVs, shadowFs);
-    Shader laserShader = LoadShaderFromMemory(lightingVs, laserFs);
+    // Load shaders, models, textures, and cache shader uniform locations
+    SceneAssets assets         = InitSceneAssets();
+    LightingUniforms lightLocs = LoadLightingUniforms();
+    LaserUniforms laserLocs    = LoadLaserUniforms(assets.laserShader);
 
-    // Build primitive, tarmac, package, and custom drone chassis models
-    cubeModel  = LoadModelFromMesh(GenMeshCube(1.0f, 1.0f, 1.0f));
-    cylModel   = LoadModelFromMesh(GenMeshCylinder(1.0f, 1.0f, 24));
-    coneModel  = LoadModelFromMesh(GenMeshCone(1.0f, 1.0f, 20));
-    planeModel = LoadModelFromMesh(GenMeshPlane(64.0f, 64.0f, 16, 16));
-
-    Mesh tarmacMesh = CreateTarmacMesh(
-        TARMAC_WIDTH, TARMAC_DEPTH,
-        TARMAC_COLS, TARMAC_ROWS,
-        TARMAC_TILE_U, TARMAC_TILE_V);
-    tarmacModel = LoadModelFromMesh(tarmacMesh);
-
-    packageModel = LoadModelFromMesh(CreatePackageBoxMesh());
-    CreateDroneChassisMeshes(droneBodyBaseModel, droneTopFaceModel, droneRearFaceModel);
-
-    monitorScreenModel = LoadModelFromMesh(CreateMonitorScreenMesh());
-
-    // Generate textures for the tarmac, drone decals, and 6 labeled packages
-    Texture2D tarmacTex = CreateTarmacTexture();
-    droneTopDecalTex    = CreateDroneTopDecalTexture();
-    droneRearDecalTex   = CreateDroneRearDecalTexture();
-
-    std::vector<Texture2D> packageTextures = {
-        CreatePackageTexture("R1", (Color){188, 146, 102, 255}, (Color){215, 190, 130, 255}),
-        CreatePackageTexture("G1", (Color){196, 152, 106, 255}, (Color){210, 120,  60, 255}),
-        CreatePackageTexture("B1", (Color){178, 138,  96, 255}, (Color){195, 175, 125, 255}),
-        CreatePackageTexture("Y1", (Color){192, 154, 104, 255}, (Color){185, 140,  70, 255}),
-        CreatePackageTexture("Y2", (Color){176, 132,  92, 255}, (Color){165,  70,  60, 255}),
-        CreatePackageTexture("G2", (Color){168, 126,  88, 255}, (Color){130,  95,  60, 255})
-    };
-
-    // Offscreen texture used to draw the downward pickup camera view
-    RenderTexture2D orthoTarget = LoadRenderTexture(ORTHO_VIEW_SIZE, ORTHO_VIEW_SIZE);
-
-    // Cache lighting and shadow shader uniform locations
-    Vector3 lightPos = {10.0f, 40.0f, 15.0f};
-
-    int lightPosLoc    = GetShaderLocation(lighting, "lightPos");
-    int viewPosLoc     = GetShaderLocation(lighting, "viewPos");
-    int ambientLoc     = GetShaderLocation(lighting, "ambientStrength");
-    int specularLoc    = GetShaderLocation(lighting, "specularStrength");
-    int shininessLoc   = GetShaderLocation(lighting, "shininess");
-    int lightColourLoc = GetShaderLocation(lighting, "lightColor");
-
-    int spotPosLoc   = GetShaderLocation(lighting, "spotLightPos");
-    int spotDirLoc   = GetShaderLocation(lighting, "spotLightDir");
-    int spotColorLoc = GetShaderLocation(lighting, "spotLightColor");
-    int spotInnerLoc = GetShaderLocation(lighting, "spotLightInnerCutOff");
-    int spotOuterLoc = GetShaderLocation(lighting, "spotLightOuterCutOff");
-
-    int lightPosShadowLoc = GetShaderLocation(shadows, "lightPos");
-
-    // Cache laser shader uniform locations
-    LaserUniforms laserLocs;
-    laserLocs.pkgCenterLoc     = GetShaderLocation(laserShader, "pkgCenter");
-    laserLocs.pkgHalfSizeLoc   = GetShaderLocation(laserShader, "pkgHalfSize");
-    laserLocs.pkgAxisXLoc      = GetShaderLocation(laserShader, "pkgAxisX");
-    laserLocs.pkgAxisZLoc      = GetShaderLocation(laserShader, "pkgAxisZ");
-    laserLocs.scanProgressLoc  = GetShaderLocation(laserShader, "scanProgress");
-    laserLocs.bandHalfWidthLoc = GetShaderLocation(laserShader, "bandHalfWidth");
-
-    LaserScanState laserScan;
-
-    bool isNight = false;
-    bool spotlightOn = false;
-    bool showControls = true;
-    bool showColliders = false;
-
-    float ambientIntensity = AMBIENT_STRENGTH;
-    Color skyColour = SKYBLUE;
-    Vector3 currentLightColour = LIGHT_COLOUR_DAY;
-
-    // Set up main chase camera and downward orthographic pickup camera
+    // Set up scene objects, cameras, and static collision volumes
     CameraManager thirdPersonCamera(THIRD_PERSON_OFFSET, THIRD_PERSON_TARGET, THIRD_PERSON_FOV, CAMERA_PERSPECTIVE);
     CameraManager orthoPickupCamera(ORTHO_CAM_OFFSET, ORTHO_CAM_TARGET, ORTHO_CAM_FOVY, CAMERA_ORTHOGRAPHIC);
 
-    // Spawn the drone on the tarmac next to 6 varied, angled packages
     Drone drone(DRONE_SPAWN_POS);
+    std::vector<package> packages          = CreateInitialPackages(assets.packageTextures);
+    std::vector<Building> neighborhood     = CreateNeighborhood();
+    std::vector<Collider> staticColliders  = BuildStaticColliders(neighborhood);
 
-    std::vector<package> packages = {
-        package({-16.0f, 0.30f, -24.5f}, {0.80f, 0.60f, 0.80f}, packageTextures[0],  30.0f),
-        package({ -9.5f, 0.40f, -24.5f}, {1.20f, 0.80f, 0.70f}, packageTextures[1], 170.0f),
-        package({ -3.0f, 0.25f, -24.5f}, {0.70f, 0.50f, 1.10f}, packageTextures[2],   0.0f),
+    Vector3 lightPos = {10.0f, 40.0f, 15.0f};
+    LaserScanState laserScan;
 
-        package({-16.0f, 0.35f, -19.5f}, {1.00f, 0.70f, 1.00f}, packageTextures[3],  45.0f),
-        package({ -9.5f, 0.45f, -19.5f}, {1.40f, 0.90f, 0.80f}, packageTextures[4], 120.0f),
-        package({ -3.0f, 0.28f, -19.5f}, {0.90f, 0.56f, 1.20f}, packageTextures[5], 143.0f)
-    };
+    bool isNight       = false;
+    bool spotlightOn   = false;
+    bool showControls  = true;
+    bool showColliders = false;
 
-    // 8 neighborhood houses arranged along both sides of the street
-    std::vector<Building> neighborhood = {
-        {{-12.0f, 0.0f, 22.0f}, MAROON,    -1.0f},
-        {{-24.0f, 0.0f, 22.0f}, DARKBLUE,  -1.0f},
-        {{-12.0f, 0.0f,  2.0f}, DARKGREEN,  1.0f},
-        {{-24.0f, 0.0f,  2.0f}, ORANGE,     1.0f},
-
-        {{ 12.0f, 0.0f, 22.0f}, ORANGE,    -1.0f},
-        {{ 24.0f, 0.0f, 22.0f}, DARKGREEN, -1.0f},
-        {{ 12.0f, 0.0f,  2.0f}, DARKBLUE,   1.0f},
-        {{ 24.0f, 0.0f,  2.0f}, MAROON,     1.0f}
-    };
-
-    std::vector<Collider> staticColliders = BuildStaticColliders(neighborhood);
-
-    // Main loop
     while (!WindowShouldClose())
     {
-        /* Update Variables */
+        /* Input Toggles */
         if (IsKeyPressed(KEY_N)) isNight = !isNight;
         if (IsKeyPressed(KEY_M)) spotlightOn = !spotlightOn;
         if (IsKeyPressed(KEY_H)) showControls = !showControls;
         if (IsKeyPressed(KEY_B)) showColliders = !showColliders;
 
-        ambientIntensity   = isNight ? (AMBIENT_STRENGTH * 0.2f) : AMBIENT_STRENGTH;
-        skyColour          = isNight ? DARKBLUE : SKYBLUE;
-        activeShadowColour = isNight ? NIGHT_SHADOW : DAY_SHADOW;
-        currentLightColour = isNight ? LIGHT_COLOUR_NIGHT : LIGHT_COLOUR_DAY;
+        Color skyColour = isNight ? DARKBLUE : SKYBLUE;
 
-        // Combine static scene obstacles with all non-attached packages for this frame
-        std::vector<Collider> frameColliders = staticColliders;
-        for (int i = 0; i < (int)packages.size(); ++i)
-        {
-            if (packages[i].isAttached()) continue;
-            frameColliders.push_back({packages[i].getOBB(), ColliderType::Package, false, i});
-        }
-
+        /* Simulation & Camera Updates */
+        std::vector<Collider> frameColliders = BuildFrameColliders(staticColliders, packages);
         drone.update(packages, frameColliders);
 
         float dt = std::min(GetFrameTime(), 0.05f);
@@ -637,176 +829,43 @@ int main()
                 packages[i].updateFall(dt, frameColliders, i);
         }
 
-        // Start a laser scan on L when a package is highlighted; cancel if the drone moves away
-        int detectedId = drone.getDetectedPackageId();
-        bool validDetectState = (!drone.isGrabbing() && drone.getHeldPackageId() == -1 && detectedId != -1);
+        UpdateLaserScan(drone, laserScan);
 
-        if (IsKeyPressed(KEY_L) && validDetectState && !laserScan.active)
-        {
-            laserScan.active = true;
-            laserScan.packageId = detectedId;
-            laserScan.startTime = GetTime();
-            laserScan.progress = 0.0f;
-        }
+        thirdPersonCamera.update(drone.getPosition(), drone.getYawAngle());
+        orthoPickupCamera.update(drone.getPosition(), drone.getYawAngle());
+        UpdateLightingUniforms(lightLocs, lightPos, drone, isNight, spotlightOn);
 
-        if (laserScan.active)
-        {
-            double elapsed = GetTime() - laserScan.startTime;
-            if (!validDetectState || detectedId != laserScan.packageId || elapsed >= LASER_SCAN_DURATION)
-            {
-                laserScan.active = false;
-                laserScan.packageId = -1;
-                laserScan.progress = 0.0f;
-            }
-            else
-            {
-                laserScan.progress = (float)(elapsed / LASER_SCAN_DURATION);
-            }
-        }
-
-        // Update both cameras from the drone's position and heading
-        Vector3 dronePos = drone.getPosition();
-        float droneYaw = drone.getYawAngle();
-        thirdPersonCamera.update(dronePos, droneYaw);
-        orthoPickupCamera.update(dronePos, droneYaw);
-
-        // Send sun and spotlight values to the lighting shader
-        SetShaderValue(lighting, lightPosLoc, &lightPos, SHADER_UNIFORM_VEC3);
-        SetShaderValue(lighting, ambientLoc, &ambientIntensity, SHADER_UNIFORM_FLOAT);
-        SetShaderValue(lighting, specularLoc, &SPECULAR_STRENGTH, SHADER_UNIFORM_FLOAT);
-        SetShaderValue(lighting, shininessLoc, &SHININESS, SHADER_UNIFORM_FLOAT);
-        SetShaderValue(lighting, lightColourLoc, &currentLightColour, SHADER_UNIFORM_VEC3);
-
-        SetShaderValue(lighting, spotInnerLoc, &SPOTLIGHT_INNER_CUTOFF, SHADER_UNIFORM_FLOAT);
-        SetShaderValue(lighting, spotOuterLoc, &SPOTLIGHT_OUTER_CUTOFF, SHADER_UNIFORM_FLOAT);
-
-        Matrix tiltMatrix  = MatrixRotate(Vector3UnitX, 20.0f * DEG2RAD);
-        Matrix yawMatrix   = MatrixRotate(Vector3UnitY, droneYaw * DEG2RAD);
-        Matrix pitchMatrix = MatrixRotate(Vector3UnitX, drone.getPitchAngle() * DEG2RAD);
-        Matrix rollMatrix  = MatrixRotate(Vector3UnitZ, drone.getRollAngle() * DEG2RAD);
-
-        Matrix transform = MatrixMultiply(tiltMatrix, rollMatrix);
-        transform = MatrixMultiply(transform, pitchMatrix);
-        transform = MatrixMultiply(transform, yawMatrix);
-        Vector3 droneForward = Vector3Transform(Vector3UnitZ, transform);
-
-        if (!spotlightOn)
-        {
-            Vector3 black = {0.0f, 0.0f, 0.0f};
-            SetShaderValue(lighting, spotColorLoc, &black, SHADER_UNIFORM_VEC3);
-        }
-        else
-        {
-            SetShaderValue(lighting, spotColorLoc, &SPOTLIGHT_COLOUR, SHADER_UNIFORM_VEC3);
-        }
-
-        SetShaderValue(lighting, spotPosLoc, &dronePos, SHADER_UNIFORM_VEC3);
-        SetShaderValue(lighting, spotDirLoc, &droneForward, SHADER_UNIFORM_VEC3);
-
-        /* Render Pass 1: Downward Orthographic Pickup Camera */
+        /* Render Pass 1: Downward Orthographic Pickup Camera -> RenderTexture2D */
         Vector3 orthoCamPos = orthoPickupCamera.getCamera().position;
-        SetShaderValue(lighting, viewPosLoc, &orthoCamPos, SHADER_UNIFORM_VEC3);
+        SetShaderValue(lighting, lightLocs.viewPosLoc, &orthoCamPos, SHADER_UNIFORM_VEC3);
 
-        BeginTextureMode(orthoTarget);
+        BeginTextureMode(assets.orthoTarget);
             ClearBackground(skyColour);
             BeginMode3D(orthoPickupCamera.getCamera());
                 DrawWorldScene(drone, packages, neighborhood, frameColliders,
-                    laserScan, laserShader, laserLocs,
-                    lightPos, lightPosShadowLoc, tarmacTex, nullptr,
-                    true, showColliders);
+                               laserScan, assets, lightLocs, laserLocs, lightPos,
+                               nullptr, true, showColliders);
             EndMode3D();
         EndTextureMode();
 
-        /* Render Pass 2: Main Third-Person Window View */
+        /* Render Pass 2: Main Third-Person View + HUD */
         Vector3 mainCamPos = thirdPersonCamera.getCamera().position;
-        SetShaderValue(lighting, viewPosLoc, &mainCamPos, SHADER_UNIFORM_VEC3);
+        SetShaderValue(lighting, lightLocs.viewPosLoc, &mainCamPos, SHADER_UNIFORM_VEC3);
 
         BeginDrawing();
             ClearBackground(skyColour);
             BeginMode3D(thirdPersonCamera.getCamera());
-            DrawWorldScene(drone, packages, neighborhood, frameColliders,
-                laserScan, laserShader, laserLocs,
-                lightPos, lightPosShadowLoc, tarmacTex, &orthoTarget.texture,
-                false, showColliders);
+                DrawWorldScene(drone, packages, neighborhood, frameColliders,
+                               laserScan, assets, lightLocs, laserLocs, lightPos,
+                               &assets.orthoTarget.texture, false, showColliders);
             EndMode3D();
 
-            /* HUD: Pickup Camera Inset + Foldable Controls */
-            DrawOrthoViewportAndControls(orthoTarget, drone, laserScan, showControls);
-
-            /* Bottom Status Banner */
-            const char *statusText = nullptr;
-            Color statusColor = RAYWHITE;
-
-            if (drone.isGrabbing())
-            {
-                statusText = "AUTO-GRABBING PACKAGE...";
-                statusColor = ORANGE;
-            }
-            else if (laserScan.active)
-            {
-                statusText = "SCANNING PACKAGE TOP...";
-                statusColor = RED;
-            }
-            else if (drone.getHeldPackageId() != -1)
-            {
-                DropStatus ds = drone.getDropStatus(packages, staticColliders);
-                if (ds == DropStatus::Ready)
-                {
-                    statusText = "OVER DELIVERY ROOF - PRESS [V] TO DROP";
-                    statusColor = LIME;
-                }
-                else if (ds == DropStatus::TooLow)
-                {
-                    statusText = "ASCEND SLIGHTLY ABOVE ROOF TO DROP [V]";
-                    statusColor = YELLOW;
-                }
-                else
-                {
-                    statusText = "PACKAGE SECURED - FLY OVER A HOUSE ROOF";
-                    statusColor = GREEN;
-                }
-            }
-            else if (drone.getDetectedPackageId() != -1)
-            {
-                statusText = "PACKAGE DETECTED - [L] LASER SCAN | [G] AUTO-GRAB";
-                statusColor = RED;
-            }
-
-            if (statusText)
-            {
-                int fontSize = 20;
-                int textW = MeasureText(statusText, fontSize);
-                int boxW = textW + 30;
-                int boxX = (SCREEN_WIDTH - boxW) / 2;
-                int boxY = SCREEN_HEIGHT - 55;
-                DrawRectangle(boxX, boxY, boxW, 38, Fade(BLACK, 0.8f));
-                DrawRectangleLines(boxX, boxY, boxW, 38, statusColor);
-                DrawText(statusText, boxX + 15, boxY + 9, fontSize, statusColor);
-            }
+            DrawOrthoViewportAndControls(assets.orthoTarget, drone, laserScan, showControls);
+            DrawStatusBanner(drone, laserScan, packages, staticColliders);
         EndDrawing();
     }
 
-    // Free all textures, models, render targets, and shaders on exit
-    UnloadTexture(tarmacTex);
-    UnloadTexture(droneTopDecalTex);
-    UnloadTexture(droneRearDecalTex);
-    for (auto &tex : packageTextures) UnloadTexture(tex);
-
-    UnloadModel(packageModel);
-    UnloadModel(droneBodyBaseModel);
-    UnloadModel(droneTopFaceModel);
-    UnloadModel(droneRearFaceModel);
-
-    UnloadRenderTexture(orthoTarget);
-    UnloadModel(cubeModel);
-    UnloadModel(cylModel);
-    UnloadModel(coneModel);
-    UnloadModel(planeModel);
-    UnloadModel(tarmacModel);
-    UnloadShader(lighting);
-    UnloadShader(shadows);
-    UnloadShader(laserShader);
-
+    UnloadSceneAssets(assets);
     CloseWindow();
     return 0;
 }
