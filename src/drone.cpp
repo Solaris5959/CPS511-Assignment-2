@@ -715,11 +715,13 @@ void Drone::Draw(bool grabbersOnly)
 
 void Drone::DrawChassis(const Matrix &droneWorld)
 {
-    Matrix droneBodyLocal = TRS(
-        Vector3Zero(),
-        Vector3UnitY, 0,
-        {BODY_WIDTH, BODY_HEIGHT, BODY_LENGTH});
-    DrawModelWithWorldMatrix(cubeModel, ParentChild(droneWorld, droneBodyLocal), lighting, COLOUR_CHASSIS);
+    Matrix droneBodyWorld = ParentChild(
+        droneWorld,
+        TRS(Vector3Zero(), Vector3UnitY, 0.0f, {BODY_WIDTH, BODY_HEIGHT, BODY_LENGTH}));
+
+    DrawModelWithWorldMatrix(droneBodyBaseModel, droneBodyWorld, lighting, COLOUR_CHASSIS);
+    DrawModelWithWorldMatrix(droneTopFaceModel,  droneBodyWorld, lighting, WHITE, &droneTopDecalTex);
+    DrawModelWithWorldMatrix(droneRearFaceModel, droneBodyWorld, lighting, WHITE, &droneRearDecalTex);
 
     Matrix droneHeadLocal = TRS(
         {0, 0, BODY_LENGTH / 2 + 0.15f},

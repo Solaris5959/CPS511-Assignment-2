@@ -35,7 +35,6 @@ namespace Config
     inline constexpr int TARMAC_ROWS      = 7;      // Subdivisions along Z (2.0 units/cell)
     inline constexpr float TARMAC_TILE_U  = 6.5f;   // Horizontal UV tiling
     inline constexpr float TARMAC_TILE_V  = 3.5f;   // Vertical UV tiling (matches 26:14 aspect)
-    inline const Color COLOUR_TARMAC      = (Color){90, 92, 96, 255};
 
     // Light Colours
     inline constexpr Vector3 LIGHT_COLOUR_DAY = {1.0f, 1.0f, 1.0f};      // Bright white sun

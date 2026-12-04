@@ -15,8 +15,8 @@ static float MoveAngleTowardZero(float angle, float maxDelta)
     return angle - ((angle > 0.0f) ? maxDelta : -maxDelta);
 }
 
-package::package(Vector3 startingPos, Vector3 boxSize, Color boxColor, float startingYaw)
-    : position(startingPos), size(boxSize), yawAngle(startingYaw), color(boxColor)
+package::package(Vector3 startingPos, Vector3 boxSize, Texture2D boxTexture, float startingYaw)
+    : position(startingPos), size(boxSize), yawAngle(startingYaw), texture(boxTexture)
 {
 }
 
@@ -128,5 +128,5 @@ void package::Draw(const Matrix &worldRoot) const
     Matrix T = MatrixTranslate(position.x, position.y, position.z);
     Matrix pkgLocal = MatrixMultiply(MatrixMultiply(S, R), T);
 
-    DrawModelWithWorldMatrix(cubeModel, ParentChild(worldRoot, pkgLocal), lighting, color);
+    DrawModelWithWorldMatrix(packageModel, ParentChild(worldRoot, pkgLocal), lighting, WHITE, &texture);
 }

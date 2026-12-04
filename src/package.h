@@ -11,18 +11,16 @@ private:
     float yawAngle = 0.0f;
     float pitchAngle = 0.0f;
     float rollAngle = 0.0f;
-    Color color;
+    Texture2D texture;
     bool attached = false;
     bool falling = false;
 
 public:
-    package(Vector3 startingPos, Vector3 boxSize, Color boxColor, float startingYaw = 0.0f);
+    package(Vector3 startingPos, Vector3 boxSize, Texture2D boxTexture, float startingYaw = 0.0f);
 
     Vector3 getPosition() const { return position; }
     Vector3 getSize() const { return size; }
     float getYawAngle() const { return yawAngle; }
-    float getPitchAngle() const { return pitchAngle; }
-    float getRollAngle() const { return rollAngle; }
     bool isAttached() const { return attached; }
     bool isFalling() const { return falling; }
 

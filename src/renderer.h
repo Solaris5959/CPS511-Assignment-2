@@ -10,17 +10,21 @@ extern Model cubeModel;
 extern Model cylModel;
 extern Model coneModel;
 extern Model planeModel;
-
 extern Model tarmacModel;
+extern Model packageModel;
 
-inline const Color DAY_SHADOW = (Color){0, 50, 20, 255};    // Very dark green
-inline const Color NIGHT_SHADOW = (Color){2, 5, 10, 255};   // Pitch black with a slight blue tint
+extern Model droneBodyBaseModel;
+extern Model droneTopFaceModel;
+extern Model droneRearFaceModel;
+extern Texture2D droneTopDecalTex;
+extern Texture2D droneRearDecalTex;
+
+inline const Color DAY_SHADOW = (Color){0, 50, 20, 255};
+inline const Color NIGHT_SHADOW = (Color){2, 5, 10, 255};
 inline Color activeShadowColour = DAY_SHADOW;
 
-inline bool SHADOW_RENDER = false;  // Flag for shadow pass
+inline bool SHADOW_RENDER = false;
 
-// Functions (From Example Code)
-// Perform composite transformation
 inline Matrix TRS(const Vector3 &t, const Vector3 &axis, float angleRad, const Vector3 &s)
 {
     Matrix T = MatrixTranslate(t.x, t.y, t.z);
@@ -29,33 +33,49 @@ inline Matrix TRS(const Vector3 &t, const Vector3 &axis, float angleRad, const V
     return MatrixMultiply(MatrixMultiply(S, R), T);
 }
 
-// childWorld = parentWorld * childLocal,
+// Child World = Child Transformation * Parent World
 inline static Matrix ParentChild(const Matrix &parentWorld, const Matrix &childLocal)
 {
     return MatrixMultiply(childLocal, parentWorld);
 }
 
-// Draw model within context of a coordinate system
-static void DrawModelWithWorldMatrix(Model &model, const Matrix &world, Shader shader, Color tint = WHITE)
+// Draw model in world space with an optional diffuse texture
+static void DrawModelWithWorldMatrix(Model &model,
+                                     const Matrix &world,
+                                     Shader shader,
+                                     Color tint = WHITE,
+                                     const Texture2D *texture = nullptr)
 {
-    Matrix prev = model.transform;
+    Matrix prevTransform = model.transform;
+    Shader prevShader = model.materials[0].shader;
+    Texture2D prevTex = model.materials[0].maps[MATERIAL_MAP_DIFFUSE].texture;
+
     model.transform = world;
 
-    // If this is the shadow pass, hard set the shader and colour
     Shader activeShader = SHADOW_RENDER ? shadows : shader;
-    tint = (SHADOW_RENDER) ? activeShadowColour : tint;
+    model.materials[0].shader = activeShader;
+    tint = SHADOW_RENDER ? activeShadowColour : tint;
 
-    float color[4] =
-        {
-            tint.r / 255.0f,
-            tint.g / 255.0f,
-            tint.b / 255.0f,
-            tint.a / 255.0f};
+    float color[4] = {
+        tint.r / 255.0f,
+        tint.g / 255.0f,
+        tint.b / 255.0f,
+        tint.a / 255.0f};
 
     int baseColorLoc = GetShaderLocation(activeShader, "baseColor");
-    SetShaderValue(activeShader, baseColorLoc, color, SHADER_UNIFORM_VEC4);
+    if (baseColorLoc != -1)
+    {
+        SetShaderValue(activeShader, baseColorLoc, color, SHADER_UNIFORM_VEC4);
+    }
+
+    if (!SHADOW_RENDER && texture != nullptr)
+    {
+        model.materials[0].maps[MATERIAL_MAP_DIFFUSE].texture = *texture;
+    }
 
     DrawModel(model, Vector3{0.0f, 0.0f, 0.0f}, 1.0f, tint);
 
-    model.transform = prev;
+    model.transform = prevTransform;
+    model.materials[0].shader = prevShader;
+    model.materials[0].maps[MATERIAL_MAP_DIFFUSE].texture = prevTex;
 }

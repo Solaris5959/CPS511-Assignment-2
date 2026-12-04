@@ -13,6 +13,7 @@
 #include "renderer.h"
 #include "package.h"
 #include "shaders/laser.h"
+#include "textures.h"
 
 using namespace Config;
 
@@ -23,6 +24,12 @@ Model cylModel;
 Model coneModel;
 Model planeModel;
 Model tarmacModel;
+Model packageModel;
+Model droneBodyBaseModel;
+Model droneTopFaceModel;
+Model droneRearFaceModel;
+Texture2D droneTopDecalTex;
+Texture2D droneRearDecalTex;
 
 struct Building
 {
@@ -264,7 +271,7 @@ void DrawWorldScene(Drone &drone,
                     const LaserUniforms &laserLocs,
                     const Vector3 &lightPos,
                     int lightPosShadowLoc,
-                    int debugUVLoc,
+                    const Texture2D &tarmacTex,
                     bool showPackageOutlines,
                     bool showColliders)
 {
@@ -281,19 +288,11 @@ void DrawWorldScene(Drone &drone,
     DrawNeighborhood(neighborhood, cubeModel, worldRoot, lighting);
     DrawTreeline(cylModel, coneModel, worldRoot, lighting);
 
-    int uvMode = 0;
-    SetShaderValue(lighting, debugUVLoc, &uvMode, SHADER_UNIFORM_INT);
-
     Matrix tarmacLocal = TRS({TARMAC_POS.x, -0.002f, TARMAC_POS.z}, Vector3UnitY, 0.0f, UNIT_VECTOR);
-    DrawModelWithWorldMatrix(tarmacModel, ParentChild(worldRoot, tarmacLocal), lighting, COLOUR_TARMAC);
+    DrawModelWithWorldMatrix(tarmacModel, ParentChild(worldRoot, tarmacLocal), lighting, WHITE, &tarmacTex);
 
     /* Shadow pass */
     SetShaderValue(shadows, lightPosShadowLoc, &lightPos, SHADER_UNIFORM_VEC3);
-
-    cubeModel.materials[0].shader  = shadows;
-    cylModel.materials[0].shader   = shadows;
-    coneModel.materials[0].shader  = shadows;
-    planeModel.materials[0].shader = shadows;
 
     SHADOW_RENDER = true;
     rlDisableDepthMask();
@@ -307,11 +306,6 @@ void DrawWorldScene(Drone &drone,
     SHADOW_RENDER = false;
     rlEnableBackfaceCulling();
     rlEnableDepthMask();
-
-    cubeModel.materials[0].shader  = lighting;
-    cylModel.materials[0].shader   = lighting;
-    coneModel.materials[0].shader  = lighting;
-    planeModel.materials[0].shader = lighting;
 
     /* Laser scanner overlay pass (active only while detected package remains valid) */
     if (laserScan.active && laserScan.packageId >= 0 && laserScan.packageId < (int)packages.size())
@@ -487,11 +481,23 @@ int main()
         TARMAC_TILE_U, TARMAC_TILE_V);
     tarmacModel = LoadModelFromMesh(tarmacMesh);
 
-    cubeModel.materials[0].shader   = lighting;
-    cylModel.materials[0].shader    = lighting;
-    coneModel.materials[0].shader   = lighting;
-    planeModel.materials[0].shader  = lighting;
-    tarmacModel.materials[0].shader = lighting;
+    packageModel = LoadModelFromMesh(CreatePackageBoxMesh());
+    packageModel.materials[0].shader = lighting;
+
+    CreateDroneChassisMeshes(droneBodyBaseModel, droneTopFaceModel, droneRearFaceModel);
+
+    Texture2D tarmacTex = CreateTarmacTexture();
+    droneTopDecalTex    = CreateDroneTopDecalTexture();
+    droneRearDecalTex   = CreateDroneRearDecalTexture();
+
+    std::vector<Texture2D> packageTextures = {
+        CreatePackageTexture("R1", (Color){188, 146, 102, 255}, (Color){215, 190, 130, 255}),
+        CreatePackageTexture("G2", (Color){196, 152, 106, 255}, (Color){210, 120,  60, 255}),
+        CreatePackageTexture("B1",   (Color){178, 138,  96, 255}, (Color){195, 175, 125, 255}),
+        CreatePackageTexture("Y1",   (Color){192, 154, 104, 255}, (Color){185, 140,  70, 255}),
+        CreatePackageTexture("Y2",  (Color){176, 132,  92, 255}, (Color){165,  70,  60, 255}),
+        CreatePackageTexture("G2",  (Color){168, 126,  88, 255}, (Color){130,  95,  60, 255})
+    };
 
     // Offscreen render target for the on-drone orthographic camera
     RenderTexture2D orthoTarget = LoadRenderTexture(ORTHO_VIEW_SIZE, ORTHO_VIEW_SIZE);
@@ -513,7 +519,6 @@ int main()
     int spotOuterLoc = GetShaderLocation(lighting, "spotLightOuterCutOff");
 
     int lightPosShadowLoc = GetShaderLocation(shadows, "lightPos");
-    int debugUVLoc = GetShaderLocation(lighting, "debugUV");
 
     // ---- Laser shader uniforms ----
     LaserUniforms laserLocs;
@@ -544,14 +549,14 @@ int main()
 
     std::vector<package> packages = {
         // Back row (Z = -24.5)
-        package({-16.0f, 0.30f, -24.5f}, {0.80f, 0.60f, 0.80f}, BROWN),
-        package({ -9.5f, 0.40f, -24.5f}, {1.20f, 0.80f, 0.70f}, ORANGE),
-        package({ -3.0f, 0.25f, -24.5f}, {0.70f, 0.50f, 1.10f}, BEIGE),
+        package({-16.0f, 0.30f, -24.5f}, {0.80f, 0.60f, 0.80f}, packageTextures[0], 30.0f),
+        package({ -9.5f, 0.40f, -24.5f}, {1.20f, 0.80f, 0.70f}, packageTextures[1], 170.0f),
+        package({ -3.0f, 0.25f, -24.5f}, {0.70f, 0.50f, 1.10f}, packageTextures[2], 0.0f),
 
         // Front row (Z = -19.5)
-        package({-16.0f, 0.35f, -19.5f}, {1.00f, 0.70f, 1.00f}, GOLD),
-        package({ -9.5f, 0.45f, -19.5f}, {1.40f, 0.90f, 0.80f}, MAROON),
-        package({ -3.0f, 0.28f, -19.5f}, {0.90f, 0.56f, 1.20f}, DARKBROWN)
+        package({-16.0f, 0.35f, -19.5f}, {1.00f, 0.70f, 1.00f}, packageTextures[3], 45.0f),
+        package({ -9.5f, 0.45f, -19.5f}, {1.40f, 0.90f, 0.80f}, packageTextures[4], 120.0f),
+        package({ -3.0f, 0.28f, -19.5f}, {0.90f, 0.56f, 1.20f}, packageTextures[5], 143.0f)
     };
 
     std::vector<Building> neighborhood = {
@@ -674,7 +679,7 @@ int main()
             BeginMode3D(orthoPickupCamera.getCamera());
                 DrawWorldScene(drone, packages, neighborhood, frameColliders,
                                laserScan, laserShader, laserLocs,
-                               lightPos, lightPosShadowLoc, debugUVLoc,
+                               lightPos, lightPosShadowLoc, tarmacTex,
                                true, showColliders);
             EndMode3D();
         EndTextureMode();
@@ -688,7 +693,7 @@ int main()
             BeginMode3D(thirdPersonCamera.getCamera());
                 DrawWorldScene(drone, packages, neighborhood, frameColliders,
                                laserScan, laserShader, laserLocs,
-                               lightPos, lightPosShadowLoc, debugUVLoc,
+                               lightPos, lightPosShadowLoc, tarmacTex,
                                false, showColliders);
             EndMode3D();
 
@@ -747,6 +752,16 @@ int main()
             }
         EndDrawing();
     }
+
+    UnloadTexture(tarmacTex);
+    UnloadTexture(droneTopDecalTex);
+    UnloadTexture(droneRearDecalTex);
+    for (auto &tex : packageTextures) UnloadTexture(tex);
+
+    UnloadModel(packageModel);
+    UnloadModel(droneBodyBaseModel);
+    UnloadModel(droneTopFaceModel);
+    UnloadModel(droneRearFaceModel);
 
     UnloadRenderTexture(orthoTarget);
     UnloadModel(cubeModel);
