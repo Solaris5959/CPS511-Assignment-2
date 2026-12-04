@@ -6,9 +6,11 @@
 class package
 {
 private:
-    Vector3 position; // Center of box in world space
-    Vector3 size;     // Width (X), Height (Y), Depth (Z)
+    Vector3 position;
+    Vector3 size;
     float yawAngle = 0.0f;
+    float pitchAngle = 0.0f;
+    float rollAngle = 0.0f;
     Color color;
     bool attached = false;
     bool falling = false;
@@ -19,6 +21,8 @@ public:
     Vector3 getPosition() const { return position; }
     Vector3 getSize() const { return size; }
     float getYawAngle() const { return yawAngle; }
+    float getPitchAngle() const { return pitchAngle; }
+    float getRollAngle() const { return rollAngle; }
     bool isAttached() const { return attached; }
     bool isFalling() const { return falling; }
 
@@ -33,14 +37,11 @@ public:
         falling = true;
     }
 
-    // Exact upright OBB matching the rendered package
+    Matrix getRotationMatrix() const;
+    Vector3 getWorldHalfExtents() const;
     OBB getOBB() const;
 
-    // Keeps package seated directly beneath the drone's chassis struts while carried
-    void followDrone(Vector3 dronePos, float droneYaw);
-
-    // Constant-speed vertical drop until bottom hits a roof, ground, or another package
+    void followDrone(Vector3 dronePos, float dronePitch, float droneRoll, float droneYaw, float yOffset);
     void updateFall(float dt, const std::vector<Collider> &colliders, int selfId);
-
     void Draw(const Matrix &worldRoot) const;
 };

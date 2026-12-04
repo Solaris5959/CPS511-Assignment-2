@@ -11,42 +11,12 @@
 
 using namespace Config;
 
-// Unified OBB overlap test:
-// - Outer OBB against static world (houses, walls, warehouse, treeline)
-// - 3-part U-shaped OBBs against unattached packages
-static bool DroneCollidesWithWorld(Vector3 pos, float yawDeg, float grabberExt,
-                                   const std::vector<Collider> &colliders, int ignorePackageId)
-{
-    OBB outer = MakeDroneOuterOBB(pos, yawDeg);
-    auto parts = MakeDronePackageOBBs(pos, yawDeg, grabberExt);
-
-    for (const auto &c : colliders)
-    {
-        if (c.type == ColliderType::Package)
-        {
-            if (c.id == ignorePackageId) continue;
-            // Broad phase: all 3 sub-parts lie strictly inside outer
-            if (!OBBOverlap(outer, c.obb)) continue;
-            for (const auto &p : parts)
-            {
-                if (OBBOverlap(p, c.obb)) return true;
-            }
-        }
-        else
-        {
-            if (OBBOverlap(outer, c.obb)) return true;
-        }
-    }
-    return false;
-}
-
-Drone::Drone(Vector3 startPosition) // Constructor, handles drone and primitives
+Drone::Drone(Vector3 startPosition)
 {
     position = startPosition;
     position.y += DRONE_FLOOR;
     rotorSpeed = ROTOR_OFF_SPEED;
     velocity = Vector3Zero();
-
     onState = false;
 }
 
@@ -70,33 +40,308 @@ Vector3 Drone::getPosition()
     return position;
 }
 
-void Drone::addVelocity(Vector3 acceleration) // Add velocity derived from user input to drone velocity
+void Drone::addVelocity(Vector3 acceleration)
 {
-    // Get current yaw rotation in radians
     float rotateAngleRadians = yawAngle * DEG2RAD;
-
-    // Create rotation matrix for the incoming acceleration from the yaw
     Matrix rotation = MatrixRotateY(rotateAngleRadians);
-
-    //
     Vector3 worldAcceleration = Vector3Transform(acceleration, rotation);
-
     velocity = Vector3Add(velocity, worldAcceleration);
 }
 
-void Drone::yaw(float deltaAngle) // Rotate the drone about the Y axis, clamped to [0,359]
+void Drone::yaw(float deltaAngle)
 {
-    yawAngle += deltaAngle;
-
-    if (yawAngle >= 360)
-        yawAngle -= 360;
-    if (yawAngle < 0)
-        yawAngle += 360;
+    yawAngle = NormalizeAngleDeg(yawAngle + deltaAngle);
 }
 
-void Drone::resetToOrigin() // Return drone to origin with 0 velocity
+bool Drone::shouldIgnorePackage(int pkgId) const
 {
-    position = { DRONE_SPAWN_POS.x, DRONE_FLOOR, DRONE_SPAWN_POS.z };
+    return (pkgId == heldPackageId) || (pkgId == justReleasedPackageId);
+}
+
+bool Drone::getCarriedOBBAt(Vector3 pos, float yawDeg, const std::vector<package> &packages, OBB &outOBB) const
+{
+    if (heldPackageId < 0 || heldPackageId >= (int)packages.size()) return false;
+    Vector3 sz = packages[heldPackageId].getSize();
+    outOBB = {
+        {pos.x, pos.y + heldOffsetY, pos.z},
+        {sz.x * 0.5f, sz.y * 0.5f, sz.z * 0.5f},
+        yawDeg
+    };
+    return true;
+}
+
+bool Drone::collidesWithWorld(Vector3 pos, float yawDeg, float grabberExt,
+                              const std::vector<Collider> &colliders,
+                              const std::vector<package> &packages) const
+{
+    OBB outer = MakeDroneOuterOBB(pos, yawDeg);
+    auto parts = MakeDronePackageOBBs(pos, yawDeg, grabberExt);
+    OBB carried = {};
+    bool hasCarried = getCarriedOBBAt(pos, yawDeg, packages, carried);
+
+    for (const auto &c : colliders)
+    {
+        if (c.type == ColliderType::Package)
+        {
+            if (shouldIgnorePackage(c.id)) continue;
+            if (hasCarried && OBBOverlap(carried, c.obb)) return true;
+            if (!OBBOverlap(outer, c.obb)) continue;
+            for (const auto &p : parts)
+            {
+                if (OBBOverlap(p, c.obb)) return true;
+            }
+        }
+        else
+        {
+            if (OBBOverlap(outer, c.obb)) return true;
+            if (hasCarried && OBBOverlap(carried, c.obb)) return true;
+        }
+    }
+    return false;
+}
+
+int Drone::findDetectedPackage(const std::vector<package> &packages) const
+{
+    if (heldPackageId != -1) return -1;
+
+    float rad = yawAngle * DEG2RAD;
+    float c = cosf(rad);
+    float s = sinf(rad);
+
+    // Inner face of each grabber tooth sits at +/-(0.075 + grabberExtension)
+    float jawInnerX = 0.075f + grabberExtension;
+    float jawHalfZ  = (BODY_LENGTH * 0.5f) + DETECT_Z_MARGIN;
+
+    int bestId = -1;
+    float bestDistSq = 1e9f;
+
+    for (int i = 0; i < (int)packages.size(); ++i)
+    {
+        if (packages[i].isAttached() || packages[i].isFalling()) continue;
+
+        Vector3 pkgPos = packages[i].getPosition();
+        Vector3 pkgSize = packages[i].getSize();
+        float pkgTop = pkgPos.y + pkgSize.y * 0.5f;
+
+        if (position.y <= pkgPos.y) continue;
+        if ((position.y - pkgTop) > DETECT_MAX_HEIGHT) continue;
+
+        // Transform package offset into drone-local XZ
+        float dx = pkgPos.x - position.x;
+        float dz = pkgPos.z - position.z;
+        float localX = dx * c - dz * s;
+        float localZ = dx * s + dz * c;
+
+        // Project package half-width onto drone local X (handles rotated packages)
+        float relRad = (packages[i].getYawAngle() - yawAngle) * DEG2RAD;
+        float pkgHalfX = (pkgSize.x * 0.5f) * fabsf(cosf(relRad)) +
+                         (pkgSize.z * 0.5f) * fabsf(sinf(relRad));
+
+        if (fabsf(localX) + pkgHalfX > jawInnerX) continue;
+        if (fabsf(localZ) > jawHalfZ) continue;
+
+        float distSq = dx * dx + dz * dz;
+        if (distSq < bestDistSq)
+        {
+            bestDistSq = distSq;
+            bestId = i;
+        }
+    }
+    return bestId;
+}
+
+DropStatus Drone::getDropStatus(const std::vector<package> &packages,
+                                const std::vector<Collider> &colliders) const
+{
+    if (heldPackageId < 0 || heldPackageId >= (int)packages.size())
+        return DropStatus::NotCarrying;
+
+    const package &pkg = packages[heldPackageId];
+    Vector3 pkgPos = pkg.getPosition();
+    Vector3 pkgHalf = pkg.getWorldHalfExtents();
+    float pkgBottomY = pkgPos.y - pkgHalf.y;
+
+    bool overAnyRoof = false;
+    for (const auto &c : colliders)
+    {
+        if (!c.isDeliveryRoof) continue;
+
+        bool insideX = (pkgPos.x - pkgHalf.x >= c.obb.center.x - c.obb.halfSize.x) &&
+                       (pkgPos.x + pkgHalf.x <= c.obb.center.x + c.obb.halfSize.x);
+        bool insideZ = (pkgPos.z - pkgHalf.z >= c.obb.center.z - c.obb.halfSize.z) &&
+                       (pkgPos.z + pkgHalf.z <= c.obb.center.z + c.obb.halfSize.z);
+        if (!insideX || !insideZ) continue;
+
+        overAnyRoof = true;
+        float roofTopY = c.obb.center.y + c.obb.halfSize.y;
+        if (pkgBottomY >= roofTopY + MIN_RELEASE_HEIGHT)
+            return DropStatus::Ready;
+    }
+
+    return overAnyRoof ? DropStatus::TooLow : DropStatus::NotOverRoof;
+}
+
+void Drone::beginAutoGrab(int pkgId, const std::vector<package> &packages)
+{
+    const package &pkg = packages[pkgId];
+    Vector3 pkgPos = pkg.getPosition();
+    Vector3 pkgSize = pkg.getSize();
+    float pkgTop = pkgPos.y + pkgSize.y * 0.5f;
+
+    targetPackageId = pkgId;
+    justReleasedPackageId = -1;
+    grabTargetX = pkgPos.x;
+    grabTargetZ = pkgPos.z;
+
+    // Pick closest 180-degree alignment with the package sides
+    float yawA = NormalizeAngleDeg(pkg.getYawAngle());
+    float yawB = NormalizeAngleDeg(pkg.getYawAngle() + 180.0f);
+    float diffA = fabsf(ShortestAngleDiffDeg(yawAngle, yawA));
+    float diffB = fabsf(ShortestAngleDiffDeg(yawAngle, yawB));
+    grabTargetYaw = (diffA <= diffB) ? yawA : yawB;
+
+    // Descend until belly meets package top without pushing skids below ground
+    grabTargetY = std::max(DRONE_FLOOR, pkgTop + DRONE_BELLY_EXT);
+
+    // Target jaw extension flush with the package left/right faces
+    grabTargetExt = std::clamp((pkgSize.x * 0.5f) - 0.075f + 0.002f, GRABBER_MIN_EXT, GRABBER_MAX_EXT);
+
+    onState = true;
+    velocity = Vector3Zero();
+    grabState = GrabState::Aligning;
+}
+
+void Drone::updateAutoGrab(float dt, std::vector<package> &packages, const std::vector<Collider> &colliders)
+{
+    if (targetPackageId < 0 || targetPackageId >= (int)packages.size())
+    {
+        grabState = GrabState::Idle;
+        targetPackageId = -1;
+        return;
+    }
+
+    // Keep rotors spinning and level out tilt during auto-grab
+    rotorSpeed += (ROTOR_NORMAL_SPEED - rotorSpeed) * 3.0f * dt;
+    rotorAngle = NormalizeAngleDeg(rotorAngle + rotorSpeed * dt);
+    pitchAngle += (0.0f - pitchAngle) * std::min(1.0f, 8.0f * dt);
+    rollAngle  += (0.0f - rollAngle)  * std::min(1.0f, 8.0f * dt);
+
+    const package &pkg = packages[targetPackageId];
+    float pkgTop = pkg.getPosition().y + pkg.getSize().y * 0.5f;
+
+    if (grabState == GrabState::Aligning)
+    {
+        float dx = grabTargetX - position.x;
+        float dz = grabTargetZ - position.z;
+        float distXZ = sqrtf(dx * dx + dz * dz);
+        float maxStepXZ = AUTO_MOVE_SPEED * dt;
+
+        float nextX = position.x;
+        float nextZ = position.z;
+        if (distXZ <= maxStepXZ)
+        {
+            nextX = grabTargetX;
+            nextZ = grabTargetZ;
+        }
+        else
+        {
+            nextX += (dx / distXZ) * maxStepXZ;
+            nextZ += (dz / distXZ) * maxStepXZ;
+        }
+
+        float dYaw = ShortestAngleDiffDeg(yawAngle, grabTargetYaw);
+        float maxStepYaw = AUTO_YAW_SPEED * dt;
+        float nextYaw = (fabsf(dYaw) <= maxStepYaw)
+            ? grabTargetYaw
+            : NormalizeAngleDeg(yawAngle + ((dYaw > 0.0f) ? maxStepYaw : -maxStepYaw));
+
+        float safeOpenExt = std::clamp(grabTargetExt + 0.12f, GRABBER_MIN_EXT, GRABBER_MAX_EXT);
+        if (grabberExtension < safeOpenExt)
+        {
+            grabberExtension = std::min(safeOpenExt, grabberExtension + GRABBER_SPEED * dt);
+        }
+
+        // Lift slightly if already low and angled so jaws clear package corners while rotating
+        Vector3 candPos = {nextX, position.y, nextZ};
+        if (collidesWithWorld(candPos, nextYaw, grabberExtension, colliders, packages))
+        {
+            float clearY = pkgTop + DRONE_BOTTOM_EXT + 0.08f;
+            if (position.y < clearY)
+            {
+                position.y = std::min(clearY, position.y + AUTO_DESCEND_SPEED * dt);
+                return;
+            }
+            grabState = GrabState::Idle;
+            targetPackageId = -1;
+            return;
+        }
+
+        position.x = nextX;
+        position.z = nextZ;
+        yawAngle = nextYaw;
+
+        if (distXZ <= 0.005f && fabsf(dYaw) <= 0.25f)
+        {
+            position.x = grabTargetX;
+            position.z = grabTargetZ;
+            yawAngle = grabTargetYaw;
+            grabState = GrabState::Descending;
+        }
+    }
+    else if (grabState == GrabState::Descending)
+    {
+        float stepY = AUTO_DESCEND_SPEED * dt;
+        float nextY = std::max(grabTargetY, position.y - stepY);
+
+        if (collidesWithWorld({position.x, nextY, position.z}, yawAngle, grabberExtension, colliders, packages))
+        {
+            grabState = GrabState::Closing;
+            return;
+        }
+
+        position.y = nextY;
+        if (position.y <= grabTargetY + 0.005f)
+        {
+            position.y = grabTargetY;
+            grabState = GrabState::Closing;
+        }
+    }
+    else if (grabState == GrabState::Closing)
+    {
+        float nextExt = std::max(grabTargetExt, grabberExtension - GRABBER_SPEED * dt);
+
+        bool hitContact = collidesWithWorld(position, yawAngle, nextExt, colliders, packages);
+        if (!hitContact)
+        {
+            grabberExtension = nextExt;
+        }
+
+        if (hitContact || grabberExtension <= grabTargetExt + 0.002f)
+        {
+            if (!hitContact) grabberExtension = grabTargetExt;
+
+            pitchAngle = 0.0f;
+            rollAngle  = 0.0f;
+            heldPackageId = targetPackageId;
+            heldOffsetY = packages[heldPackageId].getPosition().y - position.y;
+            packages[heldPackageId].setAttached(true);
+            packages[heldPackageId].followDrone(position, pitchAngle, rollAngle, yawAngle, heldOffsetY);
+
+            targetPackageId = -1;
+            detectedPackageId = -1;
+            grabState = GrabState::Idle;
+        }
+    }
+}
+
+void Drone::resetToOrigin(std::vector<package> &packages)
+{
+    if (heldPackageId >= 0 && heldPackageId < (int)packages.size())
+    {
+        packages[heldPackageId].startFall();
+    }
+
+    position = {DRONE_SPAWN_POS.x, DRONE_FLOOR, DRONE_SPAWN_POS.z};
     velocity = Vector3Zero();
     yawAngle = 0.0f;
     pitchAngle = 0.0f;
@@ -104,34 +349,82 @@ void Drone::resetToOrigin() // Return drone to origin with 0 velocity
     grabberExtension = 0.2f;
     rotorSpeed = ROTOR_OFF_SPEED;
     onState = false;
+
+    grabState = GrabState::Idle;
+    detectedPackageId = -1;
+    targetPackageId = -1;
+    heldPackageId = -1;
+    justReleasedPackageId = -1;
+    heldOffsetY = 0.0f;
 }
 
-void Drone::update(const std::vector<Collider> &colliders, int ignorePackageId)
+void Drone::update(std::vector<package> &packages, const std::vector<Collider> &colliders)
 {
     float dt = std::min(GetFrameTime(), 0.05f);
 
+    if (IsKeyPressed(KEY_F1) || IsKeyPressed(KEY_HOME))
+    {
+        resetToOrigin(packages);
+        return;
+    }
+
+    // Re-enable collision with a recently released package once it drops clear of the drone
+    if (justReleasedPackageId >= 0 && justReleasedPackageId < (int)packages.size())
+    {
+        if (!OBBOverlap(MakeDroneOuterOBB(position, yawAngle), packages[justReleasedPackageId].getOBB()))
+        {
+            justReleasedPackageId = -1;
+        }
+    }
+
+    if (grabState != GrabState::Idle)
+    {
+        updateAutoGrab(dt, packages, colliders);
+        return;
+    }
+
     if (IsKeyPressed(KEY_SPACE))
         onState = !onState;
-    if (IsKeyPressed(KEY_F1) || IsKeyPressed(KEY_HOME))
-        resetToOrigin();
 
-    // Widen / narrow gripper (Z widens, X narrows) with contact check
-    float prevExt = grabberExtension;
-    if (IsKeyDown(KEY_Z)) grabberExtension += GRABBER_SPEED * dt;
-    if (IsKeyDown(KEY_X)) grabberExtension -= GRABBER_SPEED * dt;
-    grabberExtension = std::clamp(grabberExtension, GRABBER_MIN_EXT, GRABBER_MAX_EXT);
-
-    if (grabberExtension != prevExt &&
-        DroneCollidesWithWorld(position, yawAngle, grabberExtension, colliders, ignorePackageId))
+    // Manual gripper widening/narrowing (locked while carrying a package)
+    if (heldPackageId == -1)
     {
-        grabberExtension = prevExt; // Stop jaws at package contact
+        float prevExt = grabberExtension;
+        if (IsKeyDown(KEY_Z)) grabberExtension += GRABBER_SPEED * dt;
+        if (IsKeyDown(KEY_X)) grabberExtension -= GRABBER_SPEED * dt;
+        grabberExtension = std::clamp(grabberExtension, GRABBER_MIN_EXT, GRABBER_MAX_EXT);
+
+        if (grabberExtension != prevExt &&
+            collidesWithWorld(position, yawAngle, grabberExtension, colliders, packages))
+        {
+            grabberExtension = prevExt;
+        }
+    }
+
+    detectedPackageId = findDetectedPackage(packages);
+
+    // G key: start auto-grab on detected package
+    if (IsKeyPressed(KEY_G) && detectedPackageId != -1)
+    {
+        beginAutoGrab(detectedPackageId, packages);
+        return;
+    }
+
+    // V key: drop carried package when over a delivery roof from minimum release height
+    if (IsKeyPressed(KEY_V) && getDropStatus(packages, colliders) == DropStatus::Ready)
+    {
+        justReleasedPackageId = heldPackageId;
+        packages[heldPackageId].startFall();
+        heldPackageId = -1;
+        heldOffsetY = 0.0f;
+        grabberExtension = std::clamp(grabberExtension + 0.15f, GRABBER_MIN_EXT, GRABBER_MAX_EXT);
     }
 
     float targetRotorSpeed = ROTOR_OFF_SPEED;
 
     if (onState)
     {
-        Vector3 inputDir = { 0.0f, 0.0f, 0.0f };
+        Vector3 inputDir = {0.0f, 0.0f, 0.0f};
         targetRotorSpeed = ROTOR_NORMAL_SPEED;
 
         if (IsKeyDown(KEY_W)) inputDir.z += 1.0f;
@@ -156,7 +449,6 @@ void Drone::update(const std::vector<Collider> &colliders, int ignorePackageId)
             addVelocity(inputDir);
         }
 
-        // Yaw left or right (guarded against world bounds & all OBB colliders)
         float prevYaw = yawAngle;
         if (IsKeyDown(KEY_Q)) yaw(YAW_SPEED * dt);
         if (IsKeyDown(KEY_E)) yaw(-YAW_SPEED * dt);
@@ -165,7 +457,7 @@ void Drone::update(const std::vector<Collider> &colliders, int ignorePackageId)
         {
             OBB rotatedOuter = MakeDroneOuterOBB(position, yawAngle);
             if (OBBOutOfWorldBounds(rotatedOuter) ||
-                DroneCollidesWithWorld(position, yawAngle, grabberExtension, colliders, ignorePackageId))
+                collidesWithWorld(position, yawAngle, grabberExtension, colliders, packages))
             {
                 yawAngle = prevYaw;
             }
@@ -178,19 +470,21 @@ void Drone::update(const std::vector<Collider> &colliders, int ignorePackageId)
 
     rotorSpeed += (targetRotorSpeed - rotorSpeed) * 3.0f * dt;
 
-    updatePosition(colliders, ignorePackageId);
+    updatePosition(colliders, packages);
+
+    if (heldPackageId >= 0 && heldPackageId < (int)packages.size())
+    {
+        packages[heldPackageId].followDrone(position, pitchAngle, rollAngle, yawAngle, heldOffsetY);
+    }
 }
 
-void Drone::updatePosition(const std::vector<Collider> &colliders, int ignorePackageId)
+void Drone::updatePosition(const std::vector<Collider> &colliders, const std::vector<package> &packages)
 {
     float dt = std::min(GetFrameTime(), 0.05f);
     constexpr float SKIN_EPS    = 0.001f;
-    constexpr float MAX_SUBSTEP = 0.07f; // < half of 0.20 wall thickness (prevents thin-wall tunneling)
+    constexpr float MAX_SUBSTEP = 0.07f;
 
-    // Spin rotors
-    rotorAngle += rotorSpeed * dt;
-    if (rotorAngle >= 360.0f) rotorAngle -= 360.0f;
-    if (rotorAngle < 0.0f)    rotorAngle += 360.0f;
+    rotorAngle = NormalizeAngleDeg(rotorAngle + rotorSpeed * dt);
 
     float currentSpeed = Vector3Length(velocity);
     if (onState && currentSpeed > MAX_SPEED)
@@ -198,18 +492,26 @@ void Drone::updatePosition(const std::vector<Collider> &colliders, int ignorePac
     if (currentSpeed < 0.05f)
         velocity = Vector3Zero();
 
-    // Update pitch and roll based on local horizontal velocity
     Matrix invYaw = MatrixRotateY(-yawAngle * DEG2RAD);
     Vector3 localVelocity = Vector3Transform(velocity, invYaw);
 
-    float targetPitch = (localVelocity.z / MAX_SPEED) * MAX_PITCH;
-    float targetRoll  = -(localVelocity.x / MAX_SPEED) * MAX_ROLL;
-    pitchAngle = std::clamp(targetPitch, -MAX_PITCH, MAX_PITCH);
-    rollAngle  = std::clamp(targetRoll, -MAX_ROLL, MAX_ROLL);
+    pitchAngle = std::clamp((localVelocity.z / MAX_SPEED) * MAX_PITCH, -MAX_PITCH, MAX_PITCH);
+    rollAngle  = std::clamp(-(localVelocity.x / MAX_SPEED) * MAX_ROLL, -MAX_ROLL, MAX_ROLL);
 
-    // =========================================================================
-    // PASS 1: Vertical (Y) Resolution — Ground, Roofs, Warehouse, Package Tops
-    // =========================================================================
+    // Account for carried packages that extend below the skids
+    OBB carriedTmp = {};
+    bool hasCarried = getCarriedOBBAt(position, yawAngle, packages, carriedTmp);
+    float effectiveFloor = DRONE_BOTTOM_EXT;
+    float carriedRelMinY = 0.0f;
+    float carriedRelMaxY = 0.0f;
+    if (hasCarried)
+    {
+        carriedRelMinY = heldOffsetY - carriedTmp.halfSize.y;
+        carriedRelMaxY = heldOffsetY + carriedTmp.halfSize.y;
+        effectiveFloor = std::max(DRONE_BOTTOM_EXT, -carriedRelMinY);
+    }
+
+    /* Vertical Collision (Ground, Roofs, Warehouse, Packages) */
     float dy = velocity.y * dt;
     if (dy != 0.0f)
     {
@@ -235,6 +537,8 @@ void Drone::updatePosition(const std::vector<Collider> &colliders, int ignorePac
 
         OBB outer = MakeDroneOuterOBB(position, yawAngle);
         auto pkgParts = MakeDronePackageOBBs(position, yawAngle, grabberExtension);
+        OBB carried = {};
+        if (hasCarried) getCarriedOBBAt(position, yawAngle, packages, carried);
 
         for (const auto &c : colliders)
         {
@@ -243,7 +547,9 @@ void Drone::updatePosition(const std::vector<Collider> &colliders, int ignorePac
 
             if (c.type == ColliderType::Package)
             {
-                if (c.id == ignorePackageId) continue;
+                if (shouldIgnorePackage(c.id)) continue;
+                if (hasCarried && OBBOverlapXZ(carried, c.obb))
+                    snapYInterval(carriedRelMinY, carriedRelMaxY, cMinY, cMaxY);
                 if (!OBBOverlapXZ(outer, c.obb)) continue;
                 for (const auto &part : pkgParts)
                 {
@@ -255,20 +561,22 @@ void Drone::updatePosition(const std::vector<Collider> &colliders, int ignorePac
                     }
                 }
             }
-            else if (OBBOverlapXZ(outer, c.obb))
+            else
             {
-                snapYInterval(-DRONE_BOTTOM_EXT, DRONE_TOP_EXT, cMinY, cMaxY);
+                if (OBBOverlapXZ(outer, c.obb))
+                    snapYInterval(-DRONE_BOTTOM_EXT, DRONE_TOP_EXT, cMinY, cMaxY);
+                if (hasCarried && OBBOverlapXZ(carried, c.obb))
+                    snapYInterval(carriedRelMinY, carriedRelMaxY, cMinY, cMaxY);
             }
         }
 
-        // Explicit ground-plane collision (y = 0)
-        if (position.y < DRONE_BOTTOM_EXT)
+        if (position.y < effectiveFloor)
         {
-            position.y = DRONE_BOTTOM_EXT;
+            position.y = effectiveFloor;
             hit = true;
         }
 
-        if (DroneCollidesWithWorld(position, yawAngle, grabberExtension, colliders, ignorePackageId))
+        if (collidesWithWorld(position, yawAngle, grabberExtension, colliders, packages))
         {
             position.y = oldY;
             hit = true;
@@ -276,16 +584,13 @@ void Drone::updatePosition(const std::vector<Collider> &colliders, int ignorePac
         if (hit) velocity.y = 0.0f;
     }
 
-    // Hard floor guard even when dy == 0
-    if (position.y < DRONE_BOTTOM_EXT)
+    if (position.y < effectiveFloor)
     {
-        position.y = DRONE_BOTTOM_EXT;
+        position.y = effectiveFloor;
         velocity.y = 0.0f;
     }
 
-    // =========================================================================
-    // PASS 2: Horizontal (XZ) Resolution — Sub-Stepped 2D SAT MTV for All OBBs
-    // =========================================================================
+    /* Horizontal Collision (Sub-Stepped 2D SAT MTV) */
     float totalDistXZ = sqrtf(velocity.x * velocity.x + velocity.z * velocity.z) * dt;
     if (totalDistXZ > 0.0f)
     {
@@ -300,19 +605,25 @@ void Drone::updatePosition(const std::vector<Collider> &colliders, int ignorePac
             position.x += velocity.x * subDt;
             position.z += velocity.z * subDt;
 
-            // Iterative MTV pushout resolves walls, corners, roofs, and angled packages smoothly
             for (int iter = 0; iter < 4; ++iter)
             {
                 bool anyPush = false;
                 OBB outer = MakeDroneOuterOBB(position, yawAngle);
                 auto pkgParts = MakeDronePackageOBBs(position, yawAngle, grabberExtension);
+                OBB carried = {};
+                if (hasCarried) getCarriedOBBAt(position, yawAngle, packages, carried);
+
+                auto refreshBoxes = [&]()
+                {
+                    outer = MakeDroneOuterOBB(position, yawAngle);
+                    pkgParts = MakeDronePackageOBBs(position, yawAngle, grabberExtension);
+                    if (hasCarried) getCarriedOBBAt(position, yawAngle, packages, carried);
+                };
 
                 auto applyPush = [&](Vector2 pushDir, float depth)
                 {
                     position.x += pushDir.x * (depth + SKIN_EPS);
                     position.z += pushDir.y * (depth + SKIN_EPS);
-
-                    // Strip only the velocity component pushing into the face (preserves sliding)
                     float vDotN = velocity.x * pushDir.x + velocity.z * pushDir.y;
                     if (vDotN < 0.0f)
                     {
@@ -320,40 +631,35 @@ void Drone::updatePosition(const std::vector<Collider> &colliders, int ignorePac
                         velocity.z -= vDotN * pushDir.y;
                     }
                     anyPush = true;
+                    refreshBoxes();
                 };
 
                 for (const auto &c : colliders)
                 {
+                    Vector2 pushDir = {0.0f, 0.0f};
+                    float depth = 0.0f;
+
                     if (c.type == ColliderType::Package)
                     {
-                        if (c.id == ignorePackageId) continue;
+                        if (shouldIgnorePackage(c.id)) continue;
+                        if (hasCarried && OBBOverlap(carried, c.obb, &pushDir, &depth))
+                            applyPush(pushDir, depth);
                         if (!OBBOverlap(outer, c.obb)) continue;
                         for (const auto &part : pkgParts)
                         {
-                            Vector2 pushDir = { 0.0f, 0.0f };
-                            float depth = 0.0f;
                             if (OBBOverlap(part, c.obb, &pushDir, &depth))
-                            {
                                 applyPush(pushDir, depth);
-                                outer = MakeDroneOuterOBB(position, yawAngle);
-                                pkgParts = MakeDronePackageOBBs(position, yawAngle, grabberExtension);
-                            }
                         }
                     }
                     else
                     {
-                        Vector2 pushDir = { 0.0f, 0.0f };
-                        float depth = 0.0f;
                         if (OBBOverlap(outer, c.obb, &pushDir, &depth))
-                        {
                             applyPush(pushDir, depth);
-                            outer = MakeDroneOuterOBB(position, yawAngle);
-                            pkgParts = MakeDronePackageOBBs(position, yawAngle, grabberExtension);
-                        }
+                        if (hasCarried && OBBOverlap(carried, c.obb, &pushDir, &depth))
+                            applyPush(pushDir, depth);
                     }
                 }
 
-                // Clamp drone OBB inside the 64x64 map perimeter
                 Vector2 halfXZ = GetOBBHalfExtentsXZ(outer);
                 float minX = -WORLD_HALF_BOUND + halfXZ.x + SKIN_EPS;
                 float maxX =  WORLD_HALF_BOUND - halfXZ.x - SKIN_EPS;
@@ -368,10 +674,9 @@ void Drone::updatePosition(const std::vector<Collider> &colliders, int ignorePac
                 if (!anyPush) break;
             }
 
-            // Safety net: if wedged tightly between two obstacles, revert this substep cleanly
             OBB finalOuter = MakeDroneOuterOBB(position, yawAngle);
             if (OBBOutOfWorldBounds(finalOuter) ||
-                DroneCollidesWithWorld(position, yawAngle, grabberExtension, colliders, ignorePackageId))
+                collidesWithWorld(position, yawAngle, grabberExtension, colliders, packages))
             {
                 position.x = stepStartX;
                 position.z = stepStartZ;
@@ -382,33 +687,23 @@ void Drone::updatePosition(const std::vector<Collider> &colliders, int ignorePac
         }
     }
 
-    // Decay velocity, independent of framerate
     float decayMultiplier = powf(PRESERVED_VELOCITY, dt);
     velocity = Vector3Scale(velocity, decayMultiplier);
 
-    // If rotors are off, do not damp falling gravity
     if (!onState)
         velocity.y = (velocity.y / decayMultiplier);
 }
 
 void Drone::Draw()
 {
-    // Rotation matrices for the 3 axis of movement driven rotation
     Matrix rotPitch = MatrixRotateX(pitchAngle * DEG2RAD);
-    Matrix rotRoll = MatrixRotateZ(rollAngle * DEG2RAD);
-    Matrix rotYaw = MatrixRotateY(yawAngle * DEG2RAD);
+    Matrix rotRoll  = MatrixRotateZ(rollAngle * DEG2RAD);
+    Matrix rotYaw   = MatrixRotateY(yawAngle * DEG2RAD);
 
-    // Combine all 3 rotations into a single matrix
     Matrix combinedRotation = MatrixMultiply(MatrixMultiply(rotRoll, rotPitch), rotYaw);
-
-    // Create translation matrix of drone in world coordinates
     Matrix translation = MatrixTranslate(position.x, position.y, position.z);
-
-    // Create `drone world` coordinates by applying the combined rotation, then the translation.
-    // `drone world` is the parent transformation for all components of the drone.
     Matrix droneWorld = MatrixMultiply(combinedRotation, translation);
 
-    // Call the segmented draw routines
     DrawChassis(droneWorld);
     DrawExoFrame(droneWorld);
     DrawGrabbers(droneWorld, grabberExtension);
@@ -494,7 +789,6 @@ void Drone::DrawExoFrame(const Matrix &droneWorld)
 
 void Drone::DrawGrabbers(const Matrix &droneWorld, float grabberExt)
 {
-    // Calculate offsets for legs and grabber based on grabber extension
     float legXBase = (BODY_WIDTH / 2.0f) + grabberExt;
     float strutWidth = grabberExt;
     float strutCenterX = (BODY_WIDTH / 2.0f) + (grabberExt / 2.0f) - 0.05f;
@@ -511,7 +805,7 @@ void Drone::DrawGrabbers(const Matrix &droneWorld, float grabberExt)
     Matrix rightTopRailLocal = TRS({-(legXBase - 0.05f), -(BODY_HEIGHT / 2.0f), 0.0f}, Vector3UnitY, 0, {0.1f, 0.1f, BODY_LENGTH});
     DrawModelWithWorldMatrix(cubeModel, ParentChild(droneWorld, rightTopRailLocal), lighting, COLOUR_FRAME);
 
-    Matrix leftFrontLegLocal = TRS({legXBase - 0.05f, -(BODY_HEIGHT / 2.0f) - 0.3f, (BODY_LENGTH / 2.0) - 0.05f}, Vector3UnitY, 0, {0.1f, 0.6f, 0.1f});
+    Matrix leftFrontLegLocal = TRS({legXBase - 0.05f, -(BODY_HEIGHT / 2.0f) - 0.3f, (BODY_LENGTH / 2.0f) - 0.05f}, Vector3UnitY, 0, {0.1f, 0.6f, 0.1f});
     DrawModelWithWorldMatrix(cubeModel, ParentChild(droneWorld, leftFrontLegLocal), lighting, COLOUR_FRAME);
     Matrix rightFrontLegLocal = TRS({-(legXBase - 0.05f), -(BODY_HEIGHT / 2.0f) - 0.3f, (BODY_LENGTH / 2.0f) - 0.05f}, Vector3UnitY, 0, {0.1f, 0.6f, 0.1f});
     DrawModelWithWorldMatrix(cubeModel, ParentChild(droneWorld, rightFrontLegLocal), lighting, COLOUR_FRAME);
@@ -535,47 +829,36 @@ void Drone::DrawGrabbers(const Matrix &droneWorld, float grabberExt)
 
 void Drone::DrawArmsAndRotors(const Matrix &droneWorld)
 {
-    // Draw 4 arms about chassis
     for (int i = 0; i < 4; i++)
     {
-        // Stretch and offset arms before rotating them by globally
-        // configured rotation angles
         Matrix armScale = MatrixScale(ARM_WIDTH, ARM_HEIGHT, ARM_LENGTH);
         Matrix armOutwardOffset = MatrixTranslate(0.0f, 0.0f, ARM_OFFSET);
         Matrix armYawRotation = MatrixRotateY(ARM_ANGLES[i] * DEG2RAD);
 
         Matrix armLocal = MatrixMultiply(MatrixMultiply(armScale, armOutwardOffset), armYawRotation);
         Matrix armWorld = ParentChild(droneWorld, armLocal);
-        DrawModelWithWorldMatrix(cylModel, armWorld, lighting, COLOUR_FRAME); // Matching arms to frame ties the design together
+        DrawModelWithWorldMatrix(cylModel, armWorld, lighting, COLOUR_FRAME);
 
-        // Reverse scaling of arms
         Matrix unscaledRotorMountLocal = TRS({0, 0, 0.95f}, Vector3UnitY, 0, {1.0f / ARM_WIDTH, 1.0f / ARM_HEIGHT, 1.0f / ARM_LENGTH});
         Matrix rotorAnchorWorld = ParentChild(armWorld, unscaledRotorMountLocal);
 
-        // Motor Housing
         Matrix motorHousingLocal = TRS({0, -0.05f, 0}, Vector3UnitY, 0.0f, {0.1f, 0.2f, 0.1f});
         DrawModelWithWorldMatrix(cylModel, ParentChild(rotorAnchorWorld, motorHousingLocal), lighting, COLOUR_FRAME);
 
-        // Rotor
         float spinDirection = (i % 2 == 0) ? 1.0f : -1.0f;
         float currentShaftAngle = rotorAngle * spinDirection;
 
-        // Set shaft scale, then apply offsets and rotation for bottom and top segments
-        Matrix motorShaftScale = MatrixScale(0.05, 0.25f, 0.05);
-        Matrix motorShaftTopLocal = TRS({0, 0.05, 0}, Vector3UnitY, currentShaftAngle * DEG2RAD, UNIT_VECTOR);
-        Matrix motorShaftBottomLocal = TRS({0, -0.2f, 0}, Vector3UnitY, -currentShaftAngle * DEG2RAD, UNIT_VECTOR); // Spin opposite
+        Matrix motorShaftScale = MatrixScale(0.05f, 0.25f, 0.05f);
+        Matrix motorShaftTopLocal = TRS({0, 0.05f, 0}, Vector3UnitY, currentShaftAngle * DEG2RAD, UNIT_VECTOR);
+        Matrix motorShaftBottomLocal = TRS({0, -0.2f, 0}, Vector3UnitY, -currentShaftAngle * DEG2RAD, UNIT_VECTOR);
 
-        // Create shaft world coordinate system for rotors
         Matrix motorShaftTopWorld = ParentChild(rotorAnchorWorld, motorShaftTopLocal);
         Matrix motorShaftBottomWorld = ParentChild(rotorAnchorWorld, motorShaftBottomLocal);
 
         DrawModelWithWorldMatrix(cylModel, MatrixMultiply(motorShaftScale, motorShaftTopWorld), lighting, COLOUR_MECHANICAL);
         DrawModelWithWorldMatrix(cylModel, MatrixMultiply(motorShaftScale, motorShaftBottomWorld), lighting, COLOUR_MECHANICAL);
 
-        // Upper Rotors
         DrawRotorSet(motorShaftTopWorld, 0.2f);
-
-        // Lower Rotors
         DrawRotorSet(motorShaftBottomWorld, 0.05f);
     }
 }
@@ -584,12 +867,11 @@ void Drone::DrawRotorSet(Matrix parentShaftWorld, float yOffset)
 {
     for (int j = 0; j < 3; j++)
     {
-        // Scale, then twist (rotate about Z), then offset, then rotate about shaft (Y)
-        Matrix bladeScale = MatrixScale(0.1f, 0.02f, 0.7f);
-        Matrix bladeTwist = MatrixRotateZ(30.0f * DEG2RAD);
+        Matrix bladeScale  = MatrixScale(0.1f, 0.02f, 0.7f);
+        Matrix bladeTwist  = MatrixRotateZ(30.0f * DEG2RAD);
         Matrix bladeOffset = MatrixTranslate(0.0f, yOffset, 0.35f);
-        Matrix bladeSpin = MatrixRotateY(120.0f * j * DEG2RAD);
-        Matrix bladeLocal = MatrixMultiply(MatrixMultiply(MatrixMultiply(bladeScale, bladeTwist), bladeOffset), bladeSpin);
+        Matrix bladeSpin   = MatrixRotateY(120.0f * j * DEG2RAD);
+        Matrix bladeLocal  = MatrixMultiply(MatrixMultiply(MatrixMultiply(bladeScale, bladeTwist), bladeOffset), bladeSpin);
 
         DrawModelWithWorldMatrix(cubeModel, ParentChild(parentShaftWorld, bladeLocal), lighting, COLOUR_ROTORS);
     }

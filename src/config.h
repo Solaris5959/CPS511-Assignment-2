@@ -99,4 +99,12 @@ namespace Config
     inline constexpr float DRONE_BELLY_EXT    = 0.34f; // Bottom of sliding struts below chassis center
     inline constexpr float PACKAGE_FALL_SPEED = 4.0f;  // Constant drop speed on V release
     inline constexpr Vector3 DRONE_SPAWN_POS  = {1.5f, 0.0f, -22.0f}; // Open pad on east side of tarmac
+
+    // Auto-Grab & Delivery
+    inline constexpr float AUTO_MOVE_SPEED    = 4.0f;  // Horizontal centering speed (units/sec)
+    inline constexpr float AUTO_YAW_SPEED     = 90.0f; // Auto-rotation speed (deg/sec)
+    inline constexpr float AUTO_DESCEND_SPEED = 2.5f;  // Auto-descent speed (units/sec)
+    inline constexpr float DETECT_MAX_HEIGHT  = 6.0f;  // Max height above package top for RED detection
+    inline constexpr float DETECT_Z_MARGIN    = 0.20f; // Extra Z forgiveness for coarse positioning
+    inline constexpr float MIN_RELEASE_HEIGHT = 0.25f; // Min clearance above house roof to allow V drop
 }

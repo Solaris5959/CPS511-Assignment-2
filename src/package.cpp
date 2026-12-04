@@ -9,43 +9,80 @@
 
 using namespace Config;
 
+static float MoveAngleTowardZero(float angle, float maxDelta)
+{
+    if (fabsf(angle) <= maxDelta) return 0.0f;
+    return angle - ((angle > 0.0f) ? maxDelta : -maxDelta);
+}
+
 package::package(Vector3 startingPos, Vector3 boxSize, Color boxColor, float startingYaw)
     : position(startingPos), size(boxSize), yawAngle(startingYaw), color(boxColor)
 {
+}
+
+Matrix package::getRotationMatrix() const
+{
+    Matrix rotRoll  = MatrixRotateZ(rollAngle * DEG2RAD);
+    Matrix rotPitch = MatrixRotateX(pitchAngle * DEG2RAD);
+    Matrix rotYaw   = MatrixRotateY(yawAngle * DEG2RAD);
+    return MatrixMultiply(MatrixMultiply(rotRoll, rotPitch), rotYaw);
+}
+
+Vector3 package::getWorldHalfExtents() const
+{
+    Matrix r = getRotationMatrix();
+    float hx = size.x * 0.5f;
+    float hy = size.y * 0.5f;
+    float hz = size.z * 0.5f;
+
+    return {
+        hx * fabsf(r.m0) + hy * fabsf(r.m4) + hz * fabsf(r.m8),
+        hx * fabsf(r.m1) + hy * fabsf(r.m5) + hz * fabsf(r.m9),
+        hx * fabsf(r.m2) + hy * fabsf(r.m6) + hz * fabsf(r.m10)
+    };
 }
 
 OBB package::getOBB() const
 {
     return {
         position,
-        { size.x * 0.5f, size.y * 0.5f, size.z * 0.5f },
+        {size.x * 0.5f, size.y * 0.5f, size.z * 0.5f},
         yawAngle
     };
 }
 
-void package::followDrone(Vector3 dronePos, float droneYaw)
+void package::followDrone(Vector3 dronePos, float dronePitch, float droneRoll, float droneYaw, float yOffset)
 {
-    // Seat package top flush beneath the drone's chassis struts
-    position.x = dronePos.x;
-    position.y = dronePos.y - DRONE_BELLY_EXT - (size.y * 0.5f);
-    position.z = dronePos.z;
-    yawAngle = droneYaw;
+    pitchAngle = dronePitch;
+    rollAngle  = droneRoll;
+    yawAngle   = droneYaw;
+
+    // Rotate the local under-belly offset with the drone so the box stays locked in the claws
+    Vector3 worldOffset = Vector3Transform({0.0f, yOffset, 0.0f}, getRotationMatrix());
+    position = Vector3Add(dronePos, worldOffset);
 }
 
 void package::updateFall(float dt, const std::vector<Collider> &colliders, int selfId)
 {
     if (!falling) return;
 
-    float halfY = size.y * 0.5f;
+    // Smoothly level pitch and roll if released while the drone was banking
+    constexpr float LEVEL_SPEED = 240.0f;
+    pitchAngle = MoveAngleTowardZero(pitchAngle, LEVEL_SPEED * dt);
+    rollAngle  = MoveAngleTowardZero(rollAngle,  LEVEL_SPEED * dt);
+
+    float curHalfY = getWorldHalfExtents().y;
     float oldY = position.y;
     float targetY = oldY - PACKAGE_FALL_SPEED * dt;
     position.y = targetY;
 
     OBB curOBB = getOBB();
-    float sweptMinY = targetY - halfY;
-    float sweptMaxY = oldY + halfY;
+    float sweptMinY = targetY - curHalfY;
+    float sweptMaxY = oldY + curHalfY;
 
     bool landed = false;
+    float landSurfaceY = 0.0f;
+
     for (const auto &c : colliders)
     {
         if (c.type == ColliderType::Package && c.id == selfId) continue;
@@ -55,27 +92,41 @@ void package::updateFall(float dt, const std::vector<Collider> &colliders, int s
         float cMaxY = c.obb.center.y + c.obb.halfSize.y;
         if (sweptMinY < cMaxY && sweptMaxY > cMinY)
         {
-            float landY = cMaxY + halfY;
-            if (landY <= oldY + 0.01f)
+            if (cMaxY <= oldY - curHalfY + 0.05f)
             {
-                position.y = std::max(position.y, landY);
-                landed = true;
+                if (!landed || cMaxY > landSurfaceY)
+                {
+                    landSurfaceY = cMaxY;
+                    landed = true;
+                }
             }
         }
     }
 
-    // Ground / tarmac plane check (y = 0)
-    if (position.y - halfY <= 0.0f)
+    if (position.y - curHalfY <= 0.0f)
     {
-        position.y = halfY;
-        landed = true;
+        if (!landed || 0.0f > landSurfaceY)
+        {
+            landSurfaceY = 0.0f;
+            landed = true;
+        }
     }
 
-    if (landed) falling = false;
+    if (landed)
+    {
+        pitchAngle = 0.0f;
+        rollAngle  = 0.0f;
+        position.y = landSurfaceY + (size.y * 0.5f);
+        falling = false;
+    }
 }
 
 void package::Draw(const Matrix &worldRoot) const
 {
-    Matrix pkgLocal = TRS(position, Vector3UnitY, yawAngle * DEG2RAD, size);
+    Matrix S = MatrixScale(size.x, size.y, size.z);
+    Matrix R = getRotationMatrix();
+    Matrix T = MatrixTranslate(position.x, position.y, position.z);
+    Matrix pkgLocal = MatrixMultiply(MatrixMultiply(S, R), T);
+
     DrawModelWithWorldMatrix(cubeModel, ParentChild(worldRoot, pkgLocal), lighting, color);
 }
