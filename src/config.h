@@ -109,4 +109,8 @@ namespace Config
     inline constexpr float DETECT_MAX_HEIGHT  = 6.0f;  // Max height above package top for detection
     inline constexpr float DETECT_Z_MARGIN    = 0.20f; // Extra Z forgiveness for coarse positioning
     inline constexpr float MIN_RELEASE_HEIGHT = 0.25f; // Min clearance above house roof to allow drop
+
+    // Laser Scanner
+    inline constexpr float LASER_SCAN_DURATION   = 2.5f;  // Duration of one left-to-right scan (seconds)
+    inline constexpr float LASER_BAND_HALF_WIDTH = 0.14f; // Half-width of outer red glow (world units)
 }

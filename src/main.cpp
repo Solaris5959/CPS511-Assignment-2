@@ -12,6 +12,7 @@
 #include "config.h"
 #include "renderer.h"
 #include "package.h"
+#include "shaders/laser.h"
 
 using namespace Config;
 
@@ -28,6 +29,24 @@ struct Building
     Vector3 position;
     Color color;
     float faceDirZ; // 1.0f means faces +Z (down), -1.0f means faces -Z (up)
+};
+
+struct LaserScanState
+{
+    bool active = false;
+    int packageId = -1;
+    double startTime = 0.0;
+    float progress = 0.0f;
+};
+
+struct LaserUniforms
+{
+    int pkgCenterLoc = -1;
+    int pkgHalfSizeLoc = -1;
+    int pkgAxisXLoc = -1;
+    int pkgAxisZLoc = -1;
+    int scanProgressLoc = -1;
+    int bandHalfWidthLoc = -1;
 };
 
 std::vector<Collider> BuildStaticColliders(const std::vector<Building> &buildings)
@@ -169,11 +188,80 @@ void DrawPackageOutline(const package &pkg, Color color)
     }
 }
 
+// Renders the animated laser band across the detected package top using the GLSL fragment shader
+void DrawLaserScanOverlay(const package &pkg,
+                          float scanProgress,
+                          float droneYawDeg,
+                          const Matrix &worldRoot,
+                          Shader laserShader,
+                          const LaserUniforms &locs)
+{
+    Vector3 pkgPos  = pkg.getPosition();
+    Vector3 pkgSize = pkg.getSize();
+
+    // Package horizontal unit axes in world XZ
+    float pkgRad = pkg.getYawAngle() * DEG2RAD;
+    Vector2 pkgX = {cosf(pkgRad), -sinf(pkgRad)};
+    Vector2 pkgZ = {sinf(pkgRad),  cosf(pkgRad)};
+
+    // Ortho pickup camera screen-right vector: cross((0, -1, 0), (sin(yaw), 0, cos(yaw)))
+    float droneRad = droneYawDeg * DEG2RAD;
+    Vector2 camRight = {-cosf(droneRad), sinf(droneRad)};
+
+    // Choose whichever package axis aligns closest to screen-right so scan always runs left-to-right
+    Vector2 sweepAxis = pkgX;
+    Vector2 depthAxis = pkgZ;
+    Vector2 halfSize  = {pkgSize.x * 0.5f, pkgSize.z * 0.5f};
+
+    if (fabsf(Dot2D(pkgZ, camRight)) > fabsf(Dot2D(pkgX, camRight)))
+    {
+        sweepAxis = pkgZ;
+        depthAxis = pkgX;
+        halfSize  = {pkgSize.z * 0.5f, pkgSize.x * 0.5f};
+    }
+
+    if (Dot2D(sweepAxis, camRight) < 0.0f)
+    {
+        sweepAxis = {-sweepAxis.x, -sweepAxis.y};
+    }
+
+    float bandHalf = LASER_BAND_HALF_WIDTH;
+    SetShaderValue(laserShader, locs.pkgCenterLoc, &pkgPos, SHADER_UNIFORM_VEC3);
+    SetShaderValue(laserShader, locs.pkgHalfSizeLoc, &halfSize, SHADER_UNIFORM_VEC2);
+    SetShaderValue(laserShader, locs.pkgAxisXLoc, &sweepAxis, SHADER_UNIFORM_VEC2);
+    SetShaderValue(laserShader, locs.pkgAxisZLoc, &depthAxis, SHADER_UNIFORM_VEC2);
+    SetShaderValue(laserShader, locs.scanProgressLoc, &scanProgress, SHADER_UNIFORM_FLOAT);
+    SetShaderValue(laserShader, locs.bandHalfWidthLoc, &bandHalf, SHADER_UNIFORM_FLOAT);
+
+    // Slight +Y lift avoids Z-fighting against the lit package top drawn in the model pass
+    Matrix S = MatrixScale(pkgSize.x, pkgSize.y, pkgSize.z);
+    Matrix R = pkg.getRotationMatrix();
+    Matrix T = MatrixTranslate(pkgPos.x, pkgPos.y + 0.002f, pkgPos.z);
+    Matrix pkgWorld = ParentChild(worldRoot, MatrixMultiply(MatrixMultiply(S, R), T));
+
+    Matrix prevTransform = cubeModel.transform;
+    Shader prevShader = cubeModel.materials[0].shader;
+    cubeModel.transform = pkgWorld;
+    cubeModel.materials[0].shader = laserShader;
+
+    BeginBlendMode(BLEND_ADDITIVE);
+    rlDisableDepthMask();
+    DrawModel(cubeModel, Vector3Zero(), 1.0f, WHITE);
+    rlEnableDepthMask();
+    EndBlendMode();
+
+    cubeModel.transform = prevTransform;
+    cubeModel.materials[0].shader = prevShader;
+}
+
 // Shared 3D scene pass used by both the orthographic inset camera and the main perspective camera
 void DrawWorldScene(Drone &drone,
                     const std::vector<package> &packages,
                     const std::vector<Building> &neighborhood,
                     const std::vector<Collider> &frameColliders,
+                    const LaserScanState &laserScan,
+                    Shader laserShader,
+                    const LaserUniforms &laserLocs,
                     const Vector3 &lightPos,
                     int lightPosShadowLoc,
                     int debugUVLoc,
@@ -185,7 +273,6 @@ void DrawWorldScene(Drone &drone,
 
     Matrix planeLocal = TRS({0, -0.01f, 0}, Vector3UnitY, 0, UNIT_VECTOR);
     DrawModelWithWorldMatrix(planeModel, ParentChild(worldRoot, planeLocal), lighting, COLOUR_GROUND);
-    // DrawGrid(64, 1.0f);
 
     drone.Draw(showPackageOutlines);
 
@@ -226,6 +313,17 @@ void DrawWorldScene(Drone &drone,
     coneModel.materials[0].shader  = lighting;
     planeModel.materials[0].shader = lighting;
 
+    /* Laser scanner overlay pass (active only while detected package remains valid) */
+    if (laserScan.active && laserScan.packageId >= 0 && laserScan.packageId < (int)packages.size())
+    {
+        DrawLaserScanOverlay(packages[laserScan.packageId],
+                             laserScan.progress,
+                             drone.getYawAngle(),
+                             worldRoot,
+                             laserShader,
+                             laserLocs);
+    }
+
     // RED/GREEN package outlines render only in the orthographic pickup camera
     if (showPackageOutlines)
     {
@@ -263,7 +361,10 @@ void DrawWorldScene(Drone &drone,
 }
 
 // Unified top-left panel: orthographic pickup camera viewport + collapsible controls drawer beneath it
-void DrawOrthoViewportAndControls(const RenderTexture2D &orthoTarget, const Drone &drone, bool showControls)
+void DrawOrthoViewportAndControls(const RenderTexture2D &orthoTarget,
+                                  const Drone &drone,
+                                  const LaserScanState &laserScan,
+                                  bool showControls)
 {
     const int margin  = 16;
     const int headerH = 28;
@@ -280,6 +381,11 @@ void DrawOrthoViewportAndControls(const RenderTexture2D &orthoTarget, const Dron
     {
         badgeText = "GRABBING";
         badgeColor = ORANGE;
+    }
+    else if (laserScan.active)
+    {
+        badgeText = "SCANNING";
+        badgeColor = RED;
     }
     else if (drone.getHeldPackageId() != -1)
     {
@@ -327,6 +433,7 @@ void DrawOrthoViewportAndControls(const RenderTexture2D &orthoTarget, const Dron
             "R / F   : Ascend / Descend",
             "Q / E   : Yaw Left / Right",
             "Z / X   : Widen / Narrow Gripper",
+            "L       : Laser Scan (RED Outline)",
             "G       : Auto-Grab (RED Outline)",
             "V       : Drop Package on Roof",
             "Space   : Rotors On / Off",
@@ -353,7 +460,7 @@ void DrawOrthoViewportAndControls(const RenderTexture2D &orthoTarget, const Dron
         DrawText("Press 'H' to unfold controls", panelX + 12, drawerY + 7, 15, YELLOW);
     }
 
-    // 4. Clean unified outer border + internal dividers
+    // 4. Unified outer border + internal dividers
     Color borderCol = badgeText ? badgeColor : RAYWHITE;
     DrawLine(panelX, viewY, panelX + viewW, viewY, RAYWHITE);
     DrawLine(panelX, drawerY, panelX + viewW, drawerY, RAYWHITE);
@@ -366,6 +473,8 @@ int main()
     SetTargetFPS(60);
 
     lighting = LoadShaderFromMemory(lightingVs, lightingFs);
+    shadows  = LoadShaderFromMemory(shadowVs, shadowFs);
+    Shader laserShader = LoadShaderFromMemory(lightingVs, laserFs);
 
     cubeModel  = LoadModelFromMesh(GenMeshCube(1.0f, 1.0f, 1.0f));
     cylModel   = LoadModelFromMesh(GenMeshCylinder(1.0f, 1.0f, 24));
@@ -383,8 +492,6 @@ int main()
     coneModel.materials[0].shader   = lighting;
     planeModel.materials[0].shader  = lighting;
     tarmacModel.materials[0].shader = lighting;
-
-    shadows = LoadShaderFromMemory(shadowVs, shadowFs);
 
     // Offscreen render target for the on-drone orthographic camera
     RenderTexture2D orthoTarget = LoadRenderTexture(ORTHO_VIEW_SIZE, ORTHO_VIEW_SIZE);
@@ -407,6 +514,17 @@ int main()
 
     int lightPosShadowLoc = GetShaderLocation(shadows, "lightPos");
     int debugUVLoc = GetShaderLocation(lighting, "debugUV");
+
+    // ---- Laser shader uniforms ----
+    LaserUniforms laserLocs;
+    laserLocs.pkgCenterLoc     = GetShaderLocation(laserShader, "pkgCenter");
+    laserLocs.pkgHalfSizeLoc   = GetShaderLocation(laserShader, "pkgHalfSize");
+    laserLocs.pkgAxisXLoc      = GetShaderLocation(laserShader, "pkgAxisX");
+    laserLocs.pkgAxisZLoc      = GetShaderLocation(laserShader, "pkgAxisZ");
+    laserLocs.scanProgressLoc  = GetShaderLocation(laserShader, "scanProgress");
+    laserLocs.bandHalfWidthLoc = GetShaderLocation(laserShader, "bandHalfWidth");
+
+    LaserScanState laserScan;
 
     bool isNight = false;
     bool spotlightOn = false;
@@ -481,6 +599,33 @@ int main()
                 packages[i].updateFall(dt, frameColliders, i);
         }
 
+        // Update laser scan state: trigger on L when a package is detected, cancel if state breaks
+        int detectedId = drone.getDetectedPackageId();
+        bool validDetectState = (!drone.isGrabbing() && drone.getHeldPackageId() == -1 && detectedId != -1);
+
+        if (IsKeyPressed(KEY_L) && validDetectState && !laserScan.active)
+        {
+            laserScan.active = true;
+            laserScan.packageId = detectedId;
+            laserScan.startTime = GetTime();
+            laserScan.progress = 0.0f;
+        }
+
+        if (laserScan.active)
+        {
+            double elapsed = GetTime() - laserScan.startTime;
+            if (!validDetectState || detectedId != laserScan.packageId || elapsed >= LASER_SCAN_DURATION)
+            {
+                laserScan.active = false;
+                laserScan.packageId = -1;
+                laserScan.progress = 0.0f;
+            }
+            else
+            {
+                laserScan.progress = (float)(elapsed / LASER_SCAN_DURATION);
+            }
+        }
+
         // Update both cameras from the drone's current position and yaw
         Vector3 dronePos = drone.getPosition();
         float droneYaw = drone.getYawAngle();
@@ -528,6 +673,7 @@ int main()
             ClearBackground(skyColour);
             BeginMode3D(orthoPickupCamera.getCamera());
                 DrawWorldScene(drone, packages, neighborhood, frameColliders,
+                               laserScan, laserShader, laserLocs,
                                lightPos, lightPosShadowLoc, debugUVLoc,
                                true, showColliders);
             EndMode3D();
@@ -541,12 +687,13 @@ int main()
             ClearBackground(skyColour);
             BeginMode3D(thirdPersonCamera.getCamera());
                 DrawWorldScene(drone, packages, neighborhood, frameColliders,
+                               laserScan, laserShader, laserLocs,
                                lightPos, lightPosShadowLoc, debugUVLoc,
                                false, showColliders);
             EndMode3D();
 
             /* HUD: Ortho Inset Viewport + Folded Controls Drawer */
-            DrawOrthoViewportAndControls(orthoTarget, drone, showControls);
+            DrawOrthoViewportAndControls(orthoTarget, drone, laserScan, showControls);
 
             /* Bottom Status Banner */
             const char *statusText = nullptr;
@@ -556,6 +703,11 @@ int main()
             {
                 statusText = "AUTO-GRABBING PACKAGE...";
                 statusColor = ORANGE;
+            }
+            else if (laserScan.active)
+            {
+                statusText = "SCANNING PACKAGE TOP...";
+                statusColor = RED;
             }
             else if (drone.getHeldPackageId() != -1)
             {
@@ -578,7 +730,7 @@ int main()
             }
             else if (drone.getDetectedPackageId() != -1)
             {
-                statusText = "PACKAGE DETECTED - PRESS [G] TO GRAB";
+                statusText = "PACKAGE DETECTED - [L] LASER SCAN | [G] AUTO-GRAB";
                 statusColor = RED;
             }
 
@@ -604,6 +756,7 @@ int main()
     UnloadModel(tarmacModel);
     UnloadShader(lighting);
     UnloadShader(shadows);
+    UnloadShader(laserShader);
 
     CloseWindow();
     return 0;
