@@ -30,6 +30,7 @@ Model droneTopFaceModel;
 Model droneRearFaceModel;
 Texture2D droneTopDecalTex;
 Texture2D droneRearDecalTex;
+Model monitorScreenModel;
 
 // Position, color, and front-facing direction for one neighborhood house
 struct Building
@@ -93,6 +94,12 @@ std::vector<Collider> BuildStaticColliders(const std::vector<Building> &building
     colliders.push_back({MakeOBBFromCenterSize({-31.0f, 3.2f,  24.5f}, { 2.0f, 6.4f, 13.0f}), ColliderType::Treeline});
     colliders.push_back({MakeOBBFromCenterSize({ 31.0f, 3.2f, -12.5f}, { 2.0f, 6.4f, 37.0f}), ColliderType::Treeline});
     colliders.push_back({MakeOBBFromCenterSize({ 31.0f, 3.2f,  24.5f}, { 2.0f, 6.4f, 13.0f}), ColliderType::Treeline});
+
+    // In-world monitor stand and display casing
+    colliders.push_back({
+        MakeOBBFromCenterSize({MONITOR_POS.x, 2.78f, MONITOR_POS.z}, {4.3f, 5.56f, 0.9f}, MONITOR_YAW),
+        ColliderType::Wall
+    });
 
     return colliders;
 }
@@ -260,6 +267,26 @@ void DrawLaserScanOverlay(const package &pkg,
     cubeModel.materials[0].shader = prevShader;
 }
 
+// Draws the in-world display stand and maps the live pickup camera feed onto its screen.
+// Pass nullptr for screenTex during the ortho render pass to avoid reading and writing the same texture.
+void DrawInWorldMonitor(const Matrix &worldRoot, Shader shader, const Texture2D *screenTex)
+{
+    Matrix monitorRoot = ParentChild(worldRoot, TRS(MONITOR_POS, Vector3UnitY, MONITOR_YAW * DEG2RAD, UNIT_VECTOR));
+
+    // Base plate, support post, and outer bezel casing
+    DrawModelWithWorldMatrix(cubeModel, ParentChild(monitorRoot, TRS({0.0f, 0.10f, 0.0f}, Vector3UnitY, 0.0f, {3.2f, 0.20f, 1.20f})), shader, DARKGRAY);
+    DrawModelWithWorldMatrix(cubeModel, ParentChild(monitorRoot, TRS({0.0f, 0.80f, 0.0f}, Vector3UnitY, 0.0f, {0.45f, 1.20f, 0.35f})), shader, COLOUR_MECHANICAL);
+    DrawModelWithWorldMatrix(cubeModel, ParentChild(monitorRoot, TRS({0.0f, 3.40f, 0.0f}, Vector3UnitY, 0.0f, {4.30f, 4.30f, 0.36f})), shader, DARKGRAY);
+
+    // Skip the thin screen quad during the shadow pass since the casing already casts the shadow
+    if (SHADOW_RENDER) return;
+
+    // Draw screen quad slightly proud of the bezel using Raylib's unlit default shader so it stays self-lit
+    Matrix screenWorld = ParentChild(monitorRoot, TRS({0.0f, 3.40f, 0.19f}, Vector3UnitY, 0.0f, {3.90f, 3.90f, 1.0f}));
+    Color screenTint = (screenTex != nullptr) ? WHITE : (Color){25, 28, 32, 255};
+    DrawModelWithWorldMatrix(monitorScreenModel, screenWorld, monitorScreenModel.materials[0].shader, screenTint, screenTex);
+}
+
 // Draws the entire 3D world (models, shadows, active laser scan, and optional overlays) for one camera
 void DrawWorldScene(Drone &drone,
                     const std::vector<package> &packages,
@@ -271,6 +298,7 @@ void DrawWorldScene(Drone &drone,
                     const Vector3 &lightPos,
                     int lightPosShadowLoc,
                     const Texture2D &tarmacTex,
+                    const Texture2D *monitorFeedTex,
                     bool showPackageOutlines,
                     bool showColliders)
 {
@@ -290,6 +318,8 @@ void DrawWorldScene(Drone &drone,
     Matrix tarmacLocal = TRS({TARMAC_POS.x, -0.002f, TARMAC_POS.z}, Vector3UnitY, 0.0f, UNIT_VECTOR);
     DrawModelWithWorldMatrix(tarmacModel, ParentChild(worldRoot, tarmacLocal), lighting, WHITE, &tarmacTex);
 
+    DrawInWorldMonitor(worldRoot, lighting, monitorFeedTex);
+
     /* Shadow pass */
     SetShaderValue(shadows, lightPosShadowLoc, &lightPos, SHADER_UNIFORM_VEC3);
 
@@ -301,6 +331,7 @@ void DrawWorldScene(Drone &drone,
     for (const auto &pkg : packages) pkg.Draw(worldRoot);
     DrawNeighborhood(neighborhood, cubeModel, worldRoot, lighting);
     DrawTreeline(cylModel, coneModel, worldRoot, lighting);
+    DrawInWorldMonitor(worldRoot, lighting, nullptr);
 
     SHADOW_RENDER = false;
     rlEnableBackfaceCulling();
@@ -485,6 +516,8 @@ int main()
 
     packageModel = LoadModelFromMesh(CreatePackageBoxMesh());
     CreateDroneChassisMeshes(droneBodyBaseModel, droneTopFaceModel, droneRearFaceModel);
+
+    monitorScreenModel = LoadModelFromMesh(CreateMonitorScreenMesh());
 
     // Generate textures for the tarmac, drone decals, and 6 labeled packages
     Texture2D tarmacTex = CreateTarmacTexture();
@@ -678,9 +711,9 @@ int main()
             ClearBackground(skyColour);
             BeginMode3D(orthoPickupCamera.getCamera());
                 DrawWorldScene(drone, packages, neighborhood, frameColliders,
-                               laserScan, laserShader, laserLocs,
-                               lightPos, lightPosShadowLoc, tarmacTex,
-                               true, showColliders);
+                    laserScan, laserShader, laserLocs,
+                    lightPos, lightPosShadowLoc, tarmacTex, nullptr,
+                    true, showColliders);
             EndMode3D();
         EndTextureMode();
 
@@ -691,10 +724,10 @@ int main()
         BeginDrawing();
             ClearBackground(skyColour);
             BeginMode3D(thirdPersonCamera.getCamera());
-                DrawWorldScene(drone, packages, neighborhood, frameColliders,
-                               laserScan, laserShader, laserLocs,
-                               lightPos, lightPosShadowLoc, tarmacTex,
-                               false, showColliders);
+            DrawWorldScene(drone, packages, neighborhood, frameColliders,
+                laserScan, laserShader, laserLocs,
+                lightPos, lightPosShadowLoc, tarmacTex, &orthoTarget.texture,
+                false, showColliders);
             EndMode3D();
 
             /* HUD: Pickup Camera Inset + Foldable Controls */

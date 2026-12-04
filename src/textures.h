@@ -211,3 +211,14 @@ inline Texture2D CreateDroneRearDecalTexture()
     UnloadImage(img);
     return tex;
 }
+
+// Builds a single front-facing (+Z) screen quad with flipped V coordinates for RenderTexture2D
+inline Mesh CreateMonitorScreenMesh()
+{
+    ManualQuadFace screenFace = {
+        {{-0.5f, +0.5f, 0.0f}, {-0.5f, -0.5f, 0.0f}, {+0.5f, -0.5f, 0.0f}, {+0.5f, +0.5f, 0.0f}},
+        {0.0f, 0.0f, 1.0f},
+        {{0.0f, 1.0f}, {0.0f, 0.0f}, {1.0f, 0.0f}, {1.0f, 1.0f}}
+    };
+    return BuildMeshFromQuads({screenFace});
+}

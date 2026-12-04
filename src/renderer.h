@@ -1,7 +1,7 @@
 #pragma once
 #include <raylib.h>
 #include "shaders/lighting.h"
-#include "shaders/shadow_depth.h"
+#include "shaders/shadow.h"
 
 extern Shader lighting;
 extern Shader shadows;
@@ -18,6 +18,8 @@ extern Model droneTopFaceModel;
 extern Model droneRearFaceModel;
 extern Texture2D droneTopDecalTex;
 extern Texture2D droneRearDecalTex;
+
+extern Model monitorScreenModel;
 
 inline const Color DAY_SHADOW = (Color){0, 50, 20, 255};
 inline const Color NIGHT_SHADOW = (Color){2, 5, 10, 255};

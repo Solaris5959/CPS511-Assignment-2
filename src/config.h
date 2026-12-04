@@ -112,4 +112,8 @@ namespace Config
     // Laser Scanner
     inline constexpr float LASER_SCAN_DURATION   = 2.5f;  // Duration of one left-to-right scan (seconds)
     inline constexpr float LASER_BAND_HALF_WIDTH = 0.14f; // Half-width of outer red glow (world units)
+
+    // In-World Monitor
+    inline constexpr Vector3 MONITOR_POS = {-8.2f, 0.0f, -13.2f}; // Right of road, tarmac side
+    inline constexpr float MONITOR_YAW   = 155.0f;                // Angled toward drone spawn & tarmac
 }
