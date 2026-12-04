@@ -3,13 +3,15 @@
 #include <vector>
 #include "config.h"
 
+// Holds the 4 corners, outward normal, and UV coordinates for one flat rectangular face
 struct ManualQuadFace
 {
-    Vector3 v[4];  // CCW order viewed from normal side: TL, BL, BR, TR
+    Vector3 v[4];  // Corners in counter-clockwise order: top-left, bottom-left, bottom-right, top-right
     Vector3 normal;
-    Vector2 uv[4]; // Explicit UVs matching TL, BL, BR, TR
+    Vector2 uv[4]; // Texture coordinates matching the 4 corners
 };
 
+// Packs a list of custom faces into a Raylib Mesh and sends it to the GPU
 inline Mesh BuildMeshFromQuads(const std::vector<ManualQuadFace> &faces)
 {
     Mesh mesh = {0};
@@ -40,6 +42,7 @@ inline Mesh BuildMeshFromQuads(const std::vector<ManualQuadFace> &faces)
             mesh.texcoords[vIdx * 2 + 1] = faces[f].uv[i].y;
         }
 
+        // Split the quad into two triangles
         int baseI = f * 6;
         mesh.indices[baseI + 0] = (unsigned short)(baseV + 0);
         mesh.indices[baseI + 1] = (unsigned short)(baseV + 1);
@@ -54,7 +57,8 @@ inline Mesh BuildMeshFromQuads(const std::vector<ManualQuadFace> &faces)
     return mesh;
 }
 
-// Splits the drone chassis so the top (+Y) and rear (-Z) faces have explicit UVs and textures
+// Splits the drone body into 3 models so the top and rear faces can get their own
+// textures and manual UVs while the other 4 faces stay plain colored
 inline void CreateDroneChassisMeshes(Model &outBase, Model &outTopFace, Model &outRearFace)
 {
     ManualQuadFace topFace = {
@@ -97,7 +101,7 @@ inline void CreateDroneChassisMeshes(Model &outBase, Model &outTopFace, Model &o
     outRearFace = LoadModelFromMesh(BuildMeshFromQuads({rearFace}));
 }
 
-// Unit box with upright top-face UVs so labels aren't mirrored in the ortho pickup view
+// Builds a unit cube with upright UVs so package labels read normally in the pickup camera
 inline Mesh CreatePackageBoxMesh()
 {
     std::vector<ManualQuadFace> faces = {
@@ -135,7 +139,7 @@ inline Mesh CreatePackageBoxMesh()
     return BuildMeshFromQuads(faces);
 }
 
-// Simple repeating asphalt tile for the tarmac
+// Generates a simple grainy asphalt tile that repeats cleanly across the tarmac
 inline Texture2D CreateTarmacTexture()
 {
     const int S = 128;
@@ -150,7 +154,7 @@ inline Texture2D CreateTarmacTexture()
         }
     }
 
-    // Tile edge seams so repeating UVs are easy to see
+    // Draw dark seam lines along two edges so tiling is clearly visible
     ImageDrawRectangle(&img, 0, 0, S, 2, (Color){48, 50, 54, 255});
     ImageDrawRectangle(&img, 0, 0, 2, S, (Color){48, 50, 54, 255});
 
@@ -160,7 +164,7 @@ inline Texture2D CreateTarmacTexture()
     return tex;
 }
 
-// Basic cardboard box texture with packing tape and an address label
+// Generates a cardboard box texture with tape and a small white address sticker
 inline Texture2D CreatePackageTexture(const char *addressLine, Color baseCardboard, Color tapeAccent)
 {
     const int S = 128;
@@ -169,7 +173,6 @@ inline Texture2D CreatePackageTexture(const char *addressLine, Color baseCardboa
     ImageDrawRectangleLines(&img, (Rectangle){0, 0, (float)S, (float)S}, 5, DARKBROWN);
     ImageDrawRectangle(&img, 0, S / 2 - 8, S, 16, tapeAccent);
 
-    // Simple white address sticker
     ImageDrawRectangle(&img, 18, 14, 92, 36, RAYWHITE);
     ImageDrawRectangleLines(&img, (Rectangle){18, 14, 92, 36}, 2, DARKGRAY);
     ImageDrawText(&img, addressLine, 48, 22, 22, BLACK);
@@ -179,7 +182,7 @@ inline Texture2D CreatePackageTexture(const char *addressLine, Color baseCardboa
     return tex;
 }
 
-// Drone top (+Y) face texture: chassis color + forward accent stripe + unit ID
+// Generates the top drone decal with a front stripe and "D-01" ID
 inline Texture2D CreateDroneTopDecalTexture()
 {
     const int S = 128;
@@ -194,7 +197,7 @@ inline Texture2D CreateDroneTopDecalTexture()
     return tex;
 }
 
-// Drone rear (-Z) face texture: chassis color + simple caution plate
+// Generates the rear drone decal with a yellow "CAUTION" warning plate
 inline Texture2D CreateDroneRearDecalTexture()
 {
     const int S = 128;

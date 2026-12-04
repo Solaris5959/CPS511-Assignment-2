@@ -3,12 +3,11 @@
 
 /**
  * \class CameraManager
- * \brief Manages the position and state of a Camera3D object.
- * 
- * The CameraManager class initializes a Raylib Camera3D object, and handles
- * information regarding it's position offset to a given drone, the target
- * it is pointing at (also relative to a target drone), and the state of
- * the camera object. 
+ * \brief Manages a 3D camera that follows the drone from a set offset.
+ *
+ * Stores a Raylib Camera3D along with its local position, look target, and up direction
+ * relative to the drone. Updating the manager rotates those offsets to match the drone's
+ * yaw so the camera moves and turns with the drone.
  */
 class CameraManager
 {
@@ -20,33 +19,27 @@ private:
 
 public:
     /**
-     * \brief Initialize CameraManager and Camera given an offset and target relative to drone. 
-     * 
-     * Initializes CameraManager object, with a private camera object whose position and target
-     * are driven by the passed in offsets and target - both of which are relative to the drone
-     * it is following. Sets camera object information to a default value, with a passed in
-     * FOV setting to allow for different types of cameras.
-     * 
-     * \param baseOffset Camera offset relative to local drone coordinates
-     * \param baseTarget Camera target relative to local drone coordinates
-     * \param FOV Field of view of Camera3D object
-     * \param cameraType
+     * \brief Sets up a camera with drone-relative offsets and projection mode.
+     *
+     * \param baseOffset Camera position relative to the drone
+     * \param baseTarget Point the camera looks at relative to the drone
+     * \param FOV Field of view (degrees for perspective, view height for orthographic)
+     * \param cameraType Projection mode (CAMERA_PERSPECTIVE or CAMERA_ORTHOGRAPHIC)
      */
     CameraManager(Vector3 baseOffset, Vector3 baseTarget, float FOV, CameraProjection cameraType);
 
     /**
-     * \brief Update camera position based on drone position.
-     * 
-     * Takes in position and yaw of drone the camera is following, and then updates the
-     * global position of the camera, adding the local preset offset and target 
-     * 
-     * \param dronePosition World coordinate location of drone
-     * \param rotationAngleDegree World coordinate yaw of drone
+     * \brief Moves and rotates the camera to follow the drone.
+     *
+     * \param dronePosition Drone position in world coordinates
+     * \param rotationAngleDegrees Drone yaw angle in degrees
      */
-    void update(Vector3 dronePosition, float rotationAngleDegree);
+    void update(Vector3 dronePosition, float rotationAngleDegrees);
 
     /**
-     * \brief Return immutable reference to internal Camera3D object.
+     * \brief Returns the current Raylib Camera3D state.
+     *
+     * \returns Copy of the internal Camera3D struct
      */
     Camera3D getCamera() const;
 };

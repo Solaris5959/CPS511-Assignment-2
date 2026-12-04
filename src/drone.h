@@ -22,15 +22,11 @@ enum class DropStatus
 
 /**
  * \class Drone
- * \brief Class to draw, hold the state of, and perform user input operations on a drone.
+ * \brief Holds the drone's flight state, collision logic, gripper controls, and drawing routines.
  *
- * The Drone class contains information on the drone's world position, relative yaw/pitch/roll,
- * and velocity. Reads user input controls to influence the velocity, which in turn drives changes
- * in world position, collision resolution, and package pickup/release.
- *
- * Additionally holds drawing functions for the drone, which apply the local transformations within
- * the context of their parent coordinate systems. Some of these transformations are driven by the
- * state of the drone (the rotor spin and gripper opening, for example).
+ * Tracks the drone's position, velocity, tilt angles, rotor spin, and gripper opening.
+ * Reads user flight and gripper inputs, prevents collisions with buildings and packages,
+ * runs the automatic package grab sequence, and draws the full hierarchical drone model.
  */
 class Drone
 {
@@ -44,10 +40,9 @@ private:
     float grabberExtension = 0.2f;
 
     float rotorSpeed;
-
     bool onState;
 
-    // Pickup / carry / drop state
+    // State for package detection, auto-grab, carrying, and dropping
     GrabState grabState = GrabState::Idle;
     int detectedPackageId = -1;
     int targetPackageId = -1;
@@ -62,228 +57,214 @@ private:
     float grabTargetExt = 0.2f;
 
     /**
-     * \brief Checks whether a package ID should be skipped in drone collision tests.
+     * \brief Checks if a package should be ignored in drone collision checks.
      *
-     * \param pkgId Index of the package in the scene package list
-     * \returns True if the package is currently held or clearing the drone right after release
+     * \param pkgId Index of the package in the packages list
+     * \returns True if the package is being carried or was just dropped
      */
     bool shouldIgnorePackage(int pkgId) const;
 
     /**
-     * \brief Builds the world-space OBB for the currently carried package at a candidate drone pose.
+     * \brief Builds a collision box for the carried package at a test drone position.
      *
-     * \param pos Candidate drone world position
-     * \param yawDeg Candidate drone yaw in degrees
+     * \param pos Test drone position
+     * \param yawDeg Test drone yaw angle in degrees
      * \param packages Scene packages list
-     * \param outOBB Output OBB if a package is currently held
-     * \returns True if a package is held and outOBB was populated
+     * \param outOBB Output collision box for the carried package
+     * \returns True if the drone is carrying a package and outOBB was filled
      */
     bool getCarriedOBBAt(Vector3 pos, float yawDeg, const std::vector<package> &packages, OBB &outOBB) const;
 
     /**
-     * \brief Tests whether the drone (and any carried package) overlaps any active scene collider.
+     * \brief Checks whether the drone or its carried package hits anything in the scene.
      *
-     * \param pos Candidate drone world position
-     * \param yawDeg Candidate drone yaw in degrees
-     * \param grabberExt Candidate gripper extension
-     * \param colliders Active frame colliders
+     * \param pos Test drone position
+     * \param yawDeg Test drone yaw angle in degrees
+     * \param grabberExt Test gripper opening amount
+     * \param colliders Active world colliders
      * \param packages Scene packages list
-     * \returns True if an overlap is detected
+     * \returns True if there is a collision
      */
     bool collidesWithWorld(Vector3 pos, float yawDeg, float grabberExt,
                            const std::vector<Collider> &colliders,
                            const std::vector<package> &packages) const;
 
     /**
-     * \brief Finds the closest grounded package encompassed by the open grippers.
+     * \brief Looks for the closest grounded package sitting inside the open grippers.
      *
      * \param packages Scene packages list
-     * \returns Index of the detected package, or -1 if none qualifies
+     * \returns Index of the detected package, or -1 if none is inside the grippers
      */
     int findDetectedPackage(const std::vector<package> &packages) const;
 
     /**
-     * \brief Initializes targets and enters the automatic grab sequence for a detected package.
+     * \brief Sets up target coordinates and starts the auto-grab sequence on a package.
      *
-     * \param pkgId Index of the detected package
+     * \param pkgId Index of the package to pick up
      * \param packages Scene packages list
      */
     void beginAutoGrab(int pkgId, const std::vector<package> &packages);
 
     /**
-     * \brief Steps the automatic centering, alignment, descent, and gripper closure sequence.
+     * \brief Moves the drone step-by-step through centering, descending, and closing on a package.
      *
-     * \param dt Clamped frame delta time
+     * \param dt Frame delta time in seconds
      * \param packages Scene packages list
-     * \param colliders Active frame colliders
+     * \param colliders Active world colliders
      */
     void updateAutoGrab(float dt, std::vector<package> &packages, const std::vector<Collider> &colliders);
 
     /**
-     * \brief Helper to apply velocity to current position, resolve OBB collisions, and step tilt.
+     * \brief Moves the drone using its current velocity, resolves collisions, and updates tilt.
      *
-     * Handles framerate-independent stepping of rotor rotation, vertical and sub-stepped horizontal
-     * collision resolution against static geometry and packages, ground/perimeter clamping, tilt
-     * updates, and velocity decay.
+     * Steps rotor rotation, caps speed, leans the drone into movement, resolves vertical
+     * and horizontal collisions against buildings and packages, and slows velocity down.
+     *
+     * \param colliders Active world colliders
+     * \param packages Scene packages list
      */
     void updatePosition(const std::vector<Collider> &colliders, const std::vector<package> &packages);
 
     /**
-     * \brief Helper to draw drone chassis in context of drone coordinates.
+     * \brief Draws the drone's main body (including textured top/rear faces) and nose.
      *
-     * \param droneWorld Parent Drone rotation and translation matrix
+     * \param droneWorld Parent drone world transform matrix
      */
     void DrawChassis(const Matrix &droneWorld);
 
     /**
-     * \brief Helper to draw drone roll-cage/exo-frame in context of drone coordinates.
+     * \brief Draws the outer roll-cage frame around the drone body.
      *
-     * \param droneWorld Parent Drone rotation and translation matrix
+     * \param droneWorld Parent drone world transform matrix
      */
     void DrawExoFrame(const Matrix &droneWorld);
 
     /**
-     * \brief Helper to draw drone skids and grabbers in context of drone coordinates.
+     * \brief Draws the sliding struts, legs, skids, and inward grabber teeth.
      *
-     * Draws the skids/legs of the drone, as well as the dynamic grabber arms
-     * attached to them. Opening amount is driven by parameter, which is clamped
-     * by globally configured values so as to not break the model.
-     *
-     * \param droneWorld Parent Drone rotation and translation matrix
-     * \param grabberExtension Current offset of grabbers
+     * \param droneWorld Parent drone world transform matrix
+     * \param grabberExtension Current outward slide distance of the claws
      */
     void DrawGrabbers(const Matrix &droneWorld, float grabberExtension);
 
     /**
-     * \brief Helper to draw drone arms and rotors in context of drone coordinates.
+     * \brief Draws the 4 arms, motor housings, spinning shafts, and rotor blades.
      *
-     * Draws 4 arms and 2 sets of rotors per arm. Rotors rotate with their parent
-     * shaft, in opposite directions to their neighbours (both laterally and
-     * vertically).
-     *
-     * \param droneWorld Parent Drone rotation and translation matrix
+     * \param droneWorld Parent drone world transform matrix
      */
     void DrawArmsAndRotors(const Matrix &droneWorld);
 
     /**
-     * \brief Helper to draw a set of 3 rotor blades at a given offset in Y.
-     *
-     * Draws the rotor blades given a parent world matrix and y offset. Applies
-     * the scaling to create rotor shape, twists/rotates them about Z so they are
-     * 'lifting' air in realistic ways, then offsets about the shaft and rotates
-     * them 0, 120, 240 degrees.
+     * \brief Draws a set of 3 angled blades around a single rotor shaft.
      * \see DrawArmsAndRotors
      *
-     * \param parentShaftWorld World coordinate system of parent rotor shaft
-     * \param yOffset Offset to draw rotors relative to base of shaft cylModel
+     * \param parentShaftWorld World transform of the spinning rotor shaft
+     * \param yOffset Height offset along the shaft
      */
     void DrawRotorSet(Matrix parentShaftWorld, float yOffset);
 
 public:
     /**
-     * \brief Drone object constructor
+     * \brief Creates the drone at a starting ground position with rotors turned off.
      *
-     * Initializes drone world position, rotor spinning speed, velocity, and on-state.
-     *
-     * \param startPosition 3D Vector of starting position
+     * \param startPosition Starting X/Y/Z location on the ground
      */
     Drone(Vector3 startPosition);
 
     /**
-     * \brief Returns current drone yaw angle in degrees.
+     * \brief Returns the drone's current yaw angle in degrees.
      */
     float getYawAngle();
 
     /**
-     * \brief Returns current drone pitch angle in degrees.
+     * \brief Returns the drone's current pitch angle in degrees.
      */
     float getPitchAngle();
 
     /**
-     * \brief Returns current drone roll angle in degrees.
+     * \brief Returns the drone's current roll angle in degrees.
      */
     float getRollAngle();
 
     /**
-     * \brief Returns current drone position in world coordinates.
+     * \brief Returns the drone's current world position.
      */
     Vector3 getPosition();
 
     /**
-     * \brief Returns current lateral extension of the gripper skids.
+     * \brief Returns how far the gripper skids are currently slid open.
      */
     float getGrabberExtension() const { return grabberExtension; }
 
     /**
-     * \brief Returns index of the currently detected package, or -1 if none.
+     * \brief Returns the index of the currently detected package, or -1 if none.
      */
     int getDetectedPackageId() const { return detectedPackageId; }
 
     /**
-     * \brief Returns index of the package currently being auto-grabbed, or -1 if idle.
+     * \brief Returns the index of the package being auto-grabbed, or -1 if idle.
      */
     int getTargetPackageId() const { return targetPackageId; }
 
     /**
-     * \brief Returns index of the currently secured package, or -1 if empty-handed.
+     * \brief Returns the index of the package currently carried, or -1 if empty.
      */
     int getHeldPackageId() const { return heldPackageId; }
 
     /**
-     * \brief Returns true while an automatic grab sequence is running.
+     * \brief Returns true while the automatic grab animation is running.
      */
     bool isGrabbing() const { return grabState != GrabState::Idle; }
 
     /**
-     * \brief Evaluates whether the carried package is over a delivery roof and high enough to drop.
+     * \brief Checks whether the carried package is over a house roof and high enough to drop.
      *
      * \param packages Scene packages list
-     * \param colliders Static or active colliders containing delivery roofs
-     * \returns Current drop readiness state
+     * \param colliders Colliders containing the house delivery roofs
+     * \returns DropStatus describing whether a drop is allowed
      */
     DropStatus getDropStatus(const std::vector<package> &packages, const std::vector<Collider> &colliders) const;
 
     /**
-     * \brief Applies acceleration to the drone's current velocity relative to current yaw.
+     * \brief Adds local thrust acceleration rotated by the drone's current yaw.
      *
-     * \param acceleration 3D acceleration vector to be applied to the velocity
+     * \param acceleration Local thrust vector to add to velocity
      */
     void addVelocity(Vector3 acceleration);
 
     /**
-     * \brief Increments drone's yaw angle by deltaAngle.
+     * \brief Turns the drone left or right around the Y axis.
      *
-     * \param deltaAngle The change in yaw angle, positive or negative
+     * \param deltaAngle Change in yaw angle in degrees
      */
     void yaw(float deltaAngle);
 
     /**
-     * \brief Resets drone to the tarmac spawn pad with zero velocity and rotors off.
+     * \brief Resets the drone back to the tarmac pad with rotors off and zero speed.
      *
-     * Releases any carried package before resetting position, orientation, gripper state,
-     * and flight state. Triggered by F1 or Home.
+     * If a package is being carried, it is released to drop before resetting.
      *
      * \param packages Scene packages list
      */
     void resetToOrigin(std::vector<package> &packages);
 
     /**
-     * \brief Update function called every frame to handle user input, pickup/drop, and movement.
+     * \brief Reads user input each frame and updates flight, gripper, grab, and drop state.
      *
      * \param packages Scene packages list
-     * \param colliders Active frame colliders
+     * \param colliders Active world colliders
      */
     void update(std::vector<package> &packages, const std::vector<Collider> &colliders);
 
     /**
-     * \brief Creates coordinate system for drone and calls helper draw functions to draw the drone.
+     * \brief Draws the drone hierarchy in the 3D scene.
      *
-     * \see DrawChassis(const Matrix &droneWorld)
-     * \see DrawExoFrame(const Matrix &droneWorld)
-     * \see DrawGrabbers(const Matrix &droneWorld, float grabberExtension)
-     * \see DrawArmsAndRotors(const Matrix &droneWorld)
-     * 
-     * \param grabbersOnly Flag for self-culling in orthographic camera
+     * \see DrawChassis
+     * \see DrawExoFrame
+     * \see DrawGrabbers
+     * \see DrawArmsAndRotors
+     *
+     * \param grabbersOnly When true, draws only the skids/claws so the upper body doesn't block the pickup camera
      */
     void Draw(bool grabbersOnly = false);
 };

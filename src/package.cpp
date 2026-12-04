@@ -9,6 +9,7 @@
 
 using namespace Config;
 
+// Steps an angle back toward 0 by at most maxDelta degrees
 static float MoveAngleTowardZero(float angle, float maxDelta)
 {
     if (fabsf(angle) <= maxDelta) return 0.0f;
@@ -57,7 +58,7 @@ void package::followDrone(Vector3 dronePos, float dronePitch, float droneRoll, f
     rollAngle  = droneRoll;
     yawAngle   = droneYaw;
 
-    // Rotate the local under-belly offset with the drone so the box stays locked in the claws
+    // Rotate the under-belly offset with the drone so the box swings with the claws when banking
     Vector3 worldOffset = Vector3Transform({0.0f, yOffset, 0.0f}, getRotationMatrix());
     position = Vector3Add(dronePos, worldOffset);
 }
@@ -66,7 +67,7 @@ void package::updateFall(float dt, const std::vector<Collider> &colliders, int s
 {
     if (!falling) return;
 
-    // Smoothly level pitch and roll if released while the drone was banking
+    // Straighten out any leftover pitch/roll if dropped while the drone was tilting
     constexpr float LEVEL_SPEED = 240.0f;
     pitchAngle = MoveAngleTowardZero(pitchAngle, LEVEL_SPEED * dt);
     rollAngle  = MoveAngleTowardZero(rollAngle,  LEVEL_SPEED * dt);
@@ -83,6 +84,7 @@ void package::updateFall(float dt, const std::vector<Collider> &colliders, int s
     bool landed = false;
     float landSurfaceY = 0.0f;
 
+    // Check if the package crossed the top of a roof or another package during this step
     for (const auto &c : colliders)
     {
         if (c.type == ColliderType::Package && c.id == selfId) continue;
@@ -103,6 +105,7 @@ void package::updateFall(float dt, const std::vector<Collider> &colliders, int s
         }
     }
 
+    // Check the ground plane at y = 0
     if (position.y - curHalfY <= 0.0f)
     {
         if (!landed || 0.0f > landSurfaceY)
@@ -112,6 +115,7 @@ void package::updateFall(float dt, const std::vector<Collider> &colliders, int s
         }
     }
 
+    // Settle flat onto whichever surface was hit highest
     if (landed)
     {
         pitchAngle = 0.0f;

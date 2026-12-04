@@ -31,13 +31,15 @@ Model droneRearFaceModel;
 Texture2D droneTopDecalTex;
 Texture2D droneRearDecalTex;
 
+// Position, color, and front-facing direction for one neighborhood house
 struct Building
 {
     Vector3 position;
     Color color;
-    float faceDirZ; // 1.0f means faces +Z (down), -1.0f means faces -Z (up)
+    float faceDirZ; // 1.0f faces +Z, -1.0f faces -Z
 };
 
+// Tracks whether a laser scan is active, which package it is on, and how far along it is
 struct LaserScanState
 {
     bool active = false;
@@ -46,6 +48,7 @@ struct LaserScanState
     float progress = 0.0f;
 };
 
+// Cached uniform locations for the laser scanner shader
 struct LaserUniforms
 {
     int pkgCenterLoc = -1;
@@ -56,11 +59,12 @@ struct LaserUniforms
     int bandHalfWidthLoc = -1;
 };
 
+// Builds all non-moving collision boxes (houses, yard walls, warehouse, and treeline border)
 std::vector<Collider> BuildStaticColliders(const std::vector<Building> &buildings)
 {
     std::vector<Collider> colliders;
 
-    // 1. The 8 Houses (sides + flat delivery roofs at y = 5.0)
+    // 8 neighborhood houses (all marked as valid flat delivery roofs)
     for (const auto &b : buildings)
     {
         colliders.push_back({
@@ -70,19 +74,19 @@ std::vector<Collider> BuildStaticColliders(const std::vector<Building> &building
         });
     }
 
-    // 2. Package Yard Walls
+    // Walls around the tarmac package yard
     colliders.push_back({MakeOBBFromCenterSize({ -8.0f, 0.0f, -29.0f}, {26.2f, 1.5f,  0.2f}), ColliderType::Wall});
     colliders.push_back({MakeOBBFromCenterSize({-21.0f, 0.0f, -22.0f}, { 0.2f, 1.5f, 14.0f}), ColliderType::Wall});
     colliders.push_back({MakeOBBFromCenterSize({-13.1f, 0.0f, -15.0f}, {16.2f, 1.5f,  0.2f}), ColliderType::Wall});
     colliders.push_back({MakeOBBFromCenterSize({  4.9f, 0.0f, -17.0f}, { 0.2f, 1.5f,  4.0f}), ColliderType::Wall});
 
-    // 3. Warehouse Body + Stepped Roof Tiers
+    // Warehouse body and stepped roof tiers
     colliders.push_back({MakeOBBFromCenterSize({15.0f, 1.5f, -24.0f}, {20.0f, 3.0f, 10.0f}), ColliderType::Warehouse});
     colliders.push_back({MakeOBBFromCenterSize({15.0f, 3.1f, -24.0f}, {20.4f, 0.4f, 10.4f}), ColliderType::Warehouse});
     colliders.push_back({MakeOBBFromCenterSize({15.0f, 3.5f, -24.0f}, {19.0f, 0.6f,  9.0f}), ColliderType::Warehouse});
     colliders.push_back({MakeOBBFromCenterSize({15.0f, 3.9f, -24.0f}, {17.0f, 0.4f,  7.0f}), ColliderType::Warehouse});
 
-    // 4. Perimeter Treeline (matches DrawTreeline edges, leaving road gaps at z in [6, 18])
+    // Border treeline walls (leaves openings where the east-west road exits the map)
     colliders.push_back({MakeOBBFromCenterSize({  0.0f, 3.2f,  31.0f}, {64.0f, 6.4f,  2.0f}), ColliderType::Treeline});
     colliders.push_back({MakeOBBFromCenterSize({  0.0f, 3.2f, -31.0f}, {64.0f, 6.4f,  2.0f}), ColliderType::Treeline});
     colliders.push_back({MakeOBBFromCenterSize({-31.0f, 3.2f, -12.5f}, { 2.0f, 6.4f, 37.0f}), ColliderType::Treeline});
@@ -93,14 +97,14 @@ std::vector<Collider> BuildStaticColliders(const std::vector<Building> &building
     return colliders;
 }
 
-// Reusable drawing function for both Model and Shadow passes
+// Draws the roads, 8 houses, package yard walls, and warehouse (used for both normal and shadow passes)
 void DrawNeighborhood(const std::vector<Building> &buildings, Model &cube, const Matrix &worldRoot, Shader shader)
 {
-    // --- 1. Streets (T-Junction) ---
+    // Streets (T-junction)
     DrawModelWithWorldMatrix(cube, ParentChild(worldRoot, TRS({0.0f, 0.05f, 12.0f}, {0, 1, 0}, 0.0f, {64.0f, 0.1f, 10.0f})), shader, DARKGRAY);
     DrawModelWithWorldMatrix(cube, ParentChild(worldRoot, TRS({0.0f, 0.05f, -4.0f}, {0, 1, 0}, 0.0f, {10.0f, 0.1f, 22.0f})), shader, DARKGRAY);
 
-    // Dashed Centerlines
+    // Dashed yellow centerlines
     for (float x = -30.0f; x <= 30.0f; x += 4.0f)
     {
         if (fabs(x) > 4.0f)
@@ -114,7 +118,7 @@ void DrawNeighborhood(const std::vector<Building> &buildings, Model &cube, const
         DrawModelWithWorldMatrix(cube, ParentChild(worldRoot, TRS({0.0f, 0.06f, z}, {0, 1, 0}, 0.0f, {0.4f, 0.12f, 2.0f})), shader, YELLOW);
     }
 
-    // --- 2. The 8 Houses ---
+    // 8 flat-roofed houses with doors, windows, and driveways
     for (const auto &b : buildings)
     {
         Vector3 bodyPos = {b.position.x, 2.5f, b.position.z};
@@ -132,30 +136,25 @@ void DrawNeighborhood(const std::vector<Building> &buildings, Model &cube, const
         DrawModelWithWorldMatrix(cube, ParentChild(worldRoot, TRS(padPos, {0, 1, 0}, 0.0f, {6.0f, 0.1f, 2.2f})), shader, LIGHTGRAY);
     }
 
-    // --- 3. Package Yard ---
+    // Package yard walls
     DrawModelWithWorldMatrix(cube, ParentChild(worldRoot, TRS({ -8.0f, 0, -29.0f}, {0, 1, 0}, 0.0f, {26.2f, 1.5f,  0.2f})), shader, DARKGRAY);
     DrawModelWithWorldMatrix(cube, ParentChild(worldRoot, TRS({-21.0f, 0, -22.0f}, {0, 1, 0}, 0.0f, { 0.2f, 1.5f, 14.0f})), shader, DARKGRAY);
     DrawModelWithWorldMatrix(cube, ParentChild(worldRoot, TRS({-13.1f, 0, -15.0f}, {0, 1, 0}, 0.0f, {16.2f, 1.5f,  0.2f})), shader, DARKGRAY);
     DrawModelWithWorldMatrix(cube, ParentChild(worldRoot, TRS({  4.9f, 0, -17.0f}, {0, 1, 0}, 0.0f, { 0.2f, 1.5f,  4.0f})), shader, DARKGRAY);
 
-    // --- 4. Warehouse ---
+    // Warehouse building, stepped roof, garage door, and windows
     DrawModelWithWorldMatrix(cube, ParentChild(worldRoot, TRS({ 9.9f, 0.045f, -17.0f}, {0, 1, 0}, 0.0f, {10.2f, 0.1f,  4.0f})), shader, DARKGRAY);
     DrawModelWithWorldMatrix(cube, ParentChild(worldRoot, TRS({15.0f, 1.5f,   -24.0f}, {0, 1, 0}, 0.0f, {20.0f, 3.0f, 10.0f})), shader, LIGHTGRAY);
+    DrawModelWithWorldMatrix(cube, ParentChild(worldRoot, TRS({15.0f, 3.1f,   -24.0f}, {0, 1, 0}, 0.0f, {20.4f, 0.4f, 10.4f})), shader, DARKBLUE);
+    DrawModelWithWorldMatrix(cube, ParentChild(worldRoot, TRS({15.0f, 3.5f,   -24.0f}, {0, 1, 0}, 0.0f, {19.0f, 0.6f,  9.0f})), shader, DARKBLUE);
+    DrawModelWithWorldMatrix(cube, ParentChild(worldRoot, TRS({15.0f, 3.9f,   -24.0f}, {0, 1, 0}, 0.0f, {17.0f, 0.4f,  7.0f})), shader, DARKBLUE);
 
-    // Tier 1: The Eaves
-    DrawModelWithWorldMatrix(cube, ParentChild(worldRoot, TRS({15.0f, 3.1f, -24.0f}, {0, 1, 0}, 0.0f, {20.4f, 0.4f, 10.4f})), shader, DARKBLUE);
-    // Tier 2: The Mid-Slope
-    DrawModelWithWorldMatrix(cube, ParentChild(worldRoot, TRS({15.0f, 3.5f, -24.0f}, {0, 1, 0}, 0.0f, {19.0f, 0.6f,  9.0f})), shader, DARKBLUE);
-    // Tier 3: The Flat Top
-    DrawModelWithWorldMatrix(cube, ParentChild(worldRoot, TRS({15.0f, 3.9f, -24.0f}, {0, 1, 0}, 0.0f, {17.0f, 0.4f,  7.0f})), shader, DARKBLUE);
-
-    // Large Garage Door & Windows
     DrawModelWithWorldMatrix(cube, ParentChild(worldRoot, TRS({10.0f, 1.25f, -18.85f}, {0, 1, 0}, 0.0f, {6.0f, 2.5f, 0.2f})), shader, GRAY);
     DrawModelWithWorldMatrix(cube, ParentChild(worldRoot, TRS({16.0f, 1.5f,  -18.85f}, {0, 1, 0}, 0.0f, {3.0f, 1.5f, 0.2f})), shader, SKYBLUE);
     DrawModelWithWorldMatrix(cube, ParentChild(worldRoot, TRS({21.0f, 1.5f,  -18.85f}, {0, 1, 0}, 0.0f, {3.0f, 1.5f, 0.2f})), shader, SKYBLUE);
 }
 
-// Dense, randomized treeline along the 64x64 perimeter
+// Draws varied trees around the edges of the 64x64 map
 void DrawTreeline(Model &cyl, Model &cone, const Matrix &worldRoot, Shader shader)
 {
     auto DrawTree = [&](float x, float z)
@@ -185,6 +184,7 @@ void DrawTreeline(Model &cyl, Model &cone, const Matrix &worldRoot, Shader shade
     }
 }
 
+// Draws a bold double-line highlight around a detected (RED) or carried (GREEN) package
 void DrawPackageOutline(const package &pkg, Color color)
 {
     Vector3 baseHalf = Vector3Scale(pkg.getSize(), 0.5f);
@@ -195,7 +195,7 @@ void DrawPackageOutline(const package &pkg, Color color)
     }
 }
 
-// Renders the animated laser band across the detected package top using the GLSL fragment shader
+// Draws the moving red laser scan across the top of the detected package using the laser shader
 void DrawLaserScanOverlay(const package &pkg,
                           float scanProgress,
                           float droneYawDeg,
@@ -206,16 +206,15 @@ void DrawLaserScanOverlay(const package &pkg,
     Vector3 pkgPos  = pkg.getPosition();
     Vector3 pkgSize = pkg.getSize();
 
-    // Package horizontal unit axes in world XZ
+    // Find the package's horizontal directions and the pickup camera's right direction
     float pkgRad = pkg.getYawAngle() * DEG2RAD;
     Vector2 pkgX = {cosf(pkgRad), -sinf(pkgRad)};
     Vector2 pkgZ = {sinf(pkgRad),  cosf(pkgRad)};
 
-    // Ortho pickup camera screen-right vector: cross((0, -1, 0), (sin(yaw), 0, cos(yaw)))
     float droneRad = droneYawDeg * DEG2RAD;
     Vector2 camRight = {-cosf(droneRad), sinf(droneRad)};
 
-    // Choose whichever package axis aligns closest to screen-right so scan always runs left-to-right
+    // Pick whichever box axis points closest to screen-right so the laser always moves left-to-right
     Vector2 sweepAxis = pkgX;
     Vector2 depthAxis = pkgZ;
     Vector2 halfSize  = {pkgSize.x * 0.5f, pkgSize.z * 0.5f};
@@ -240,7 +239,7 @@ void DrawLaserScanOverlay(const package &pkg,
     SetShaderValue(laserShader, locs.scanProgressLoc, &scanProgress, SHADER_UNIFORM_FLOAT);
     SetShaderValue(laserShader, locs.bandHalfWidthLoc, &bandHalf, SHADER_UNIFORM_FLOAT);
 
-    // Slight +Y lift avoids Z-fighting against the lit package top drawn in the model pass
+    // Lift slightly above the top face to avoid flickering against the package surface
     Matrix S = MatrixScale(pkgSize.x, pkgSize.y, pkgSize.z);
     Matrix R = pkg.getRotationMatrix();
     Matrix T = MatrixTranslate(pkgPos.x, pkgPos.y + 0.002f, pkgPos.z);
@@ -261,7 +260,7 @@ void DrawLaserScanOverlay(const package &pkg,
     cubeModel.materials[0].shader = prevShader;
 }
 
-// Shared 3D scene pass used by both the orthographic inset camera and the main perspective camera
+// Draws the entire 3D world (models, shadows, active laser scan, and optional overlays) for one camera
 void DrawWorldScene(Drone &drone,
                     const std::vector<package> &packages,
                     const std::vector<Building> &neighborhood,
@@ -307,7 +306,7 @@ void DrawWorldScene(Drone &drone,
     rlEnableBackfaceCulling();
     rlEnableDepthMask();
 
-    /* Laser scanner overlay pass (active only while detected package remains valid) */
+    /* Laser scanner pass */
     if (laserScan.active && laserScan.packageId >= 0 && laserScan.packageId < (int)packages.size())
     {
         DrawLaserScanOverlay(packages[laserScan.packageId],
@@ -318,7 +317,7 @@ void DrawWorldScene(Drone &drone,
                              laserLocs);
     }
 
-    // RED/GREEN package outlines render only in the orthographic pickup camera
+    // Show RED/GREEN package outlines only inside the downward pickup camera
     if (showPackageOutlines)
     {
         int highlightRedId = drone.isGrabbing() ? drone.getTargetPackageId() : drone.getDetectedPackageId();
@@ -333,6 +332,7 @@ void DrawWorldScene(Drone &drone,
         }
     }
 
+    // Optional debug wireframes for tarmac subdivisions and all collision boxes
     if (showColliders)
     {
         rlEnableWireMode();
@@ -354,7 +354,7 @@ void DrawWorldScene(Drone &drone,
     }
 }
 
-// Unified top-left panel: orthographic pickup camera viewport + collapsible controls drawer beneath it
+// Draws the top-left orthographic pickup viewport with its status header and foldable controls drawer
 void DrawOrthoViewportAndControls(const RenderTexture2D &orthoTarget,
                                   const Drone &drone,
                                   const LaserScanState &laserScan,
@@ -368,7 +368,7 @@ void DrawOrthoViewportAndControls(const RenderTexture2D &orthoTarget,
     const int headerY = margin;
     const int viewY   = headerY + headerH;
 
-    // Determine pickup indicator badge for the viewport header
+    // Pick a status badge matching the drone's current pickup state
     const char *badgeText = nullptr;
     Color badgeColor = RAYWHITE;
     if (drone.isGrabbing())
@@ -392,7 +392,7 @@ void DrawOrthoViewportAndControls(const RenderTexture2D &orthoTarget,
         badgeColor = RED;
     }
 
-    // 1. Header bar
+    // Viewport title bar
     DrawRectangle(panelX, headerY, viewW, headerH, Fade(BLACK, 0.90f));
     DrawText("PICKUP CAM (ORTHO)", panelX + 10, headerY + 6, 16, RAYWHITE);
     if (badgeText)
@@ -401,17 +401,17 @@ void DrawOrthoViewportAndControls(const RenderTexture2D &orthoTarget,
         DrawText(badgeText, panelX + viewW - bw - 10, headerY + 7, 15, badgeColor);
     }
 
-    // 2. Orthographic camera feed (negative source height flips OpenGL framebuffer Y)
+    // Rendered orthographic camera image (negative height flips it right-side up)
     Rectangle srcRect = {0.0f, 0.0f, (float)viewW, -(float)viewH};
     DrawTextureRec(orthoTarget.texture, srcRect, {(float)panelX, (float)viewY}, WHITE);
 
-    // Subtle center crosshair to assist horizontal alignment over packages
+    // Center crosshair to help line up the drone over a package
     int cx = panelX + viewW / 2;
     int cy = viewY + viewH / 2;
     DrawLine(cx - 10, cy, cx + 10, cy, Fade(RAYWHITE, 0.55f));
     DrawLine(cx, cy - 10, cx, cy + 10, Fade(RAYWHITE, 0.55f));
 
-    // 3. Collapsible controls drawer docked directly under the viewport
+    // Foldable controls panel attached below the viewport
     const int drawerY = viewY + viewH;
     int drawerH = 30;
 
@@ -454,7 +454,7 @@ void DrawOrthoViewportAndControls(const RenderTexture2D &orthoTarget,
         DrawText("Press 'H' to unfold controls", panelX + 12, drawerY + 7, 15, YELLOW);
     }
 
-    // 4. Unified outer border + internal dividers
+    // Outer border and section divider lines
     Color borderCol = badgeText ? badgeColor : RAYWHITE;
     DrawLine(panelX, viewY, panelX + viewW, viewY, RAYWHITE);
     DrawLine(panelX, drawerY, panelX + viewW, drawerY, RAYWHITE);
@@ -466,10 +466,12 @@ int main()
     InitWindow(SCREEN_WIDTH, SCREEN_HEIGHT, "CPS511 - Drone Simulator");
     SetTargetFPS(60);
 
+    // Load shaders
     lighting = LoadShaderFromMemory(lightingVs, lightingFs);
     shadows  = LoadShaderFromMemory(shadowVs, shadowFs);
     Shader laserShader = LoadShaderFromMemory(lightingVs, laserFs);
 
+    // Build primitive, tarmac, package, and custom drone chassis models
     cubeModel  = LoadModelFromMesh(GenMeshCube(1.0f, 1.0f, 1.0f));
     cylModel   = LoadModelFromMesh(GenMeshCylinder(1.0f, 1.0f, 24));
     coneModel  = LoadModelFromMesh(GenMeshCone(1.0f, 1.0f, 20));
@@ -482,27 +484,26 @@ int main()
     tarmacModel = LoadModelFromMesh(tarmacMesh);
 
     packageModel = LoadModelFromMesh(CreatePackageBoxMesh());
-    packageModel.materials[0].shader = lighting;
-
     CreateDroneChassisMeshes(droneBodyBaseModel, droneTopFaceModel, droneRearFaceModel);
 
+    // Generate textures for the tarmac, drone decals, and 6 labeled packages
     Texture2D tarmacTex = CreateTarmacTexture();
     droneTopDecalTex    = CreateDroneTopDecalTexture();
     droneRearDecalTex   = CreateDroneRearDecalTexture();
 
     std::vector<Texture2D> packageTextures = {
         CreatePackageTexture("R1", (Color){188, 146, 102, 255}, (Color){215, 190, 130, 255}),
-        CreatePackageTexture("G2", (Color){196, 152, 106, 255}, (Color){210, 120,  60, 255}),
-        CreatePackageTexture("B1",   (Color){178, 138,  96, 255}, (Color){195, 175, 125, 255}),
-        CreatePackageTexture("Y1",   (Color){192, 154, 104, 255}, (Color){185, 140,  70, 255}),
-        CreatePackageTexture("Y2",  (Color){176, 132,  92, 255}, (Color){165,  70,  60, 255}),
-        CreatePackageTexture("G2",  (Color){168, 126,  88, 255}, (Color){130,  95,  60, 255})
+        CreatePackageTexture("G1", (Color){196, 152, 106, 255}, (Color){210, 120,  60, 255}),
+        CreatePackageTexture("B1", (Color){178, 138,  96, 255}, (Color){195, 175, 125, 255}),
+        CreatePackageTexture("Y1", (Color){192, 154, 104, 255}, (Color){185, 140,  70, 255}),
+        CreatePackageTexture("Y2", (Color){176, 132,  92, 255}, (Color){165,  70,  60, 255}),
+        CreatePackageTexture("G2", (Color){168, 126,  88, 255}, (Color){130,  95,  60, 255})
     };
 
-    // Offscreen render target for the on-drone orthographic camera
+    // Offscreen texture used to draw the downward pickup camera view
     RenderTexture2D orthoTarget = LoadRenderTexture(ORTHO_VIEW_SIZE, ORTHO_VIEW_SIZE);
 
-    // ---- Lighting uniforms ----
+    // Cache lighting and shadow shader uniform locations
     Vector3 lightPos = {10.0f, 40.0f, 15.0f};
 
     int lightPosLoc    = GetShaderLocation(lighting, "lightPos");
@@ -520,7 +521,7 @@ int main()
 
     int lightPosShadowLoc = GetShaderLocation(shadows, "lightPos");
 
-    // ---- Laser shader uniforms ----
+    // Cache laser shader uniform locations
     LaserUniforms laserLocs;
     laserLocs.pkgCenterLoc     = GetShaderLocation(laserShader, "pkgCenter");
     laserLocs.pkgHalfSizeLoc   = GetShaderLocation(laserShader, "pkgHalfSize");
@@ -540,33 +541,30 @@ int main()
     Color skyColour = SKYBLUE;
     Vector3 currentLightColour = LIGHT_COLOUR_DAY;
 
-    // Main third-person chase camera + always-active on-drone orthographic pickup camera
+    // Set up main chase camera and downward orthographic pickup camera
     CameraManager thirdPersonCamera(THIRD_PERSON_OFFSET, THIRD_PERSON_TARGET, THIRD_PERSON_FOV, CAMERA_PERSPECTIVE);
     CameraManager orthoPickupCamera(ORTHO_CAM_OFFSET, ORTHO_CAM_TARGET, ORTHO_CAM_FOVY, CAMERA_ORTHOGRAPHIC);
 
-    // Initialize drone on the tarmac beside the packages
+    // Spawn the drone on the tarmac next to 6 varied, angled packages
     Drone drone(DRONE_SPAWN_POS);
 
     std::vector<package> packages = {
-        // Back row (Z = -24.5)
-        package({-16.0f, 0.30f, -24.5f}, {0.80f, 0.60f, 0.80f}, packageTextures[0], 30.0f),
+        package({-16.0f, 0.30f, -24.5f}, {0.80f, 0.60f, 0.80f}, packageTextures[0],  30.0f),
         package({ -9.5f, 0.40f, -24.5f}, {1.20f, 0.80f, 0.70f}, packageTextures[1], 170.0f),
-        package({ -3.0f, 0.25f, -24.5f}, {0.70f, 0.50f, 1.10f}, packageTextures[2], 0.0f),
+        package({ -3.0f, 0.25f, -24.5f}, {0.70f, 0.50f, 1.10f}, packageTextures[2],   0.0f),
 
-        // Front row (Z = -19.5)
-        package({-16.0f, 0.35f, -19.5f}, {1.00f, 0.70f, 1.00f}, packageTextures[3], 45.0f),
+        package({-16.0f, 0.35f, -19.5f}, {1.00f, 0.70f, 1.00f}, packageTextures[3],  45.0f),
         package({ -9.5f, 0.45f, -19.5f}, {1.40f, 0.90f, 0.80f}, packageTextures[4], 120.0f),
         package({ -3.0f, 0.28f, -19.5f}, {0.90f, 0.56f, 1.20f}, packageTextures[5], 143.0f)
     };
 
+    // 8 neighborhood houses arranged along both sides of the street
     std::vector<Building> neighborhood = {
-        // Left Side of T-Junction (X < 0)
         {{-12.0f, 0.0f, 22.0f}, MAROON,    -1.0f},
         {{-24.0f, 0.0f, 22.0f}, DARKBLUE,  -1.0f},
         {{-12.0f, 0.0f,  2.0f}, DARKGREEN,  1.0f},
         {{-24.0f, 0.0f,  2.0f}, ORANGE,     1.0f},
 
-        // Right Side of T-Junction (X > 0)
         {{ 12.0f, 0.0f, 22.0f}, ORANGE,    -1.0f},
         {{ 24.0f, 0.0f, 22.0f}, DARKGREEN, -1.0f},
         {{ 12.0f, 0.0f,  2.0f}, DARKBLUE,   1.0f},
@@ -575,6 +573,7 @@ int main()
 
     std::vector<Collider> staticColliders = BuildStaticColliders(neighborhood);
 
+    // Main loop
     while (!WindowShouldClose())
     {
         /* Update Variables */
@@ -588,6 +587,7 @@ int main()
         activeShadowColour = isNight ? NIGHT_SHADOW : DAY_SHADOW;
         currentLightColour = isNight ? LIGHT_COLOUR_NIGHT : LIGHT_COLOUR_DAY;
 
+        // Combine static scene obstacles with all non-attached packages for this frame
         std::vector<Collider> frameColliders = staticColliders;
         for (int i = 0; i < (int)packages.size(); ++i)
         {
@@ -604,7 +604,7 @@ int main()
                 packages[i].updateFall(dt, frameColliders, i);
         }
 
-        // Update laser scan state: trigger on L when a package is detected, cancel if state breaks
+        // Start a laser scan on L when a package is highlighted; cancel if the drone moves away
         int detectedId = drone.getDetectedPackageId();
         bool validDetectState = (!drone.isGrabbing() && drone.getHeldPackageId() == -1 && detectedId != -1);
 
@@ -631,13 +631,13 @@ int main()
             }
         }
 
-        // Update both cameras from the drone's current position and yaw
+        // Update both cameras from the drone's position and heading
         Vector3 dronePos = drone.getPosition();
         float droneYaw = drone.getYawAngle();
         thirdPersonCamera.update(dronePos, droneYaw);
         orthoPickupCamera.update(dronePos, droneYaw);
 
-        // Update shared lighting uniforms
+        // Send sun and spotlight values to the lighting shader
         SetShaderValue(lighting, lightPosLoc, &lightPos, SHADER_UNIFORM_VEC3);
         SetShaderValue(lighting, ambientLoc, &ambientIntensity, SHADER_UNIFORM_FLOAT);
         SetShaderValue(lighting, specularLoc, &SPECULAR_STRENGTH, SHADER_UNIFORM_FLOAT);
@@ -670,7 +670,7 @@ int main()
         SetShaderValue(lighting, spotPosLoc, &dronePos, SHADER_UNIFORM_VEC3);
         SetShaderValue(lighting, spotDirLoc, &droneForward, SHADER_UNIFORM_VEC3);
 
-        /* Render Pass 1: On-Drone Orthographic Camera -> RenderTexture2D (with RED/GREEN outlines) */
+        /* Render Pass 1: Downward Orthographic Pickup Camera */
         Vector3 orthoCamPos = orthoPickupCamera.getCamera().position;
         SetShaderValue(lighting, viewPosLoc, &orthoCamPos, SHADER_UNIFORM_VEC3);
 
@@ -684,7 +684,7 @@ int main()
             EndMode3D();
         EndTextureMode();
 
-        /* Render Pass 2: Main Window Third-Person View (no package outlines) */
+        /* Render Pass 2: Main Third-Person Window View */
         Vector3 mainCamPos = thirdPersonCamera.getCamera().position;
         SetShaderValue(lighting, viewPosLoc, &mainCamPos, SHADER_UNIFORM_VEC3);
 
@@ -697,7 +697,7 @@ int main()
                                false, showColliders);
             EndMode3D();
 
-            /* HUD: Ortho Inset Viewport + Folded Controls Drawer */
+            /* HUD: Pickup Camera Inset + Foldable Controls */
             DrawOrthoViewportAndControls(orthoTarget, drone, laserScan, showControls);
 
             /* Bottom Status Banner */
@@ -753,6 +753,7 @@ int main()
         EndDrawing();
     }
 
+    // Free all textures, models, render targets, and shaders on exit
     UnloadTexture(tarmacTex);
     UnloadTexture(droneTopDecalTex);
     UnloadTexture(droneRearDecalTex);
