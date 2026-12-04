@@ -7,7 +7,7 @@ namespace Config
     inline constexpr float YAW_SPEED = 50.0f;           // Speed of drone yaw
     inline constexpr float SPEED_INCREMENT = 5.0f;      // Acceleration of movement
     inline constexpr float PRESERVED_VELOCITY = 0.15f;  // Percentage of current velocity to maintain in next movement
-    inline constexpr float MAX_SPEED = 10.0f;            // Maximum velocity vector len
+    inline constexpr float MAX_SPEED = 10.0f;           // Maximum velocity vector len
 
     inline constexpr float MAX_PITCH = 30.0f;   // In local Z (degrees)
     inline constexpr float MAX_ROLL = 30.0f;    // In local X (degrees)
@@ -15,13 +15,14 @@ namespace Config
     inline constexpr float G = 9.81f; // Gravity constant for when drone is off
 
     // Screen/UI
-    inline constexpr int SCREEN_WIDTH = 1280;
-    inline constexpr int SCREEN_HEIGHT = 720;
+    inline constexpr int SCREEN_WIDTH = 1600;
+    inline constexpr int SCREEN_HEIGHT = 900;
+    inline constexpr int ORTHO_VIEW_SIZE = 380;
 
     // Rendering
     inline const float AMBIENT_STRENGTH = 0.25f;     // Baseline ambient light
     inline const float SPECULAR_STRENGTH = 0.60f;    // Strength of specular highlights
-    inline const float SHININESS = 200.0f;          // Baseline shininess of all materials
+    inline const float SHININESS = 200.0f;           // Baseline shininess of all materials
     inline const float SPOTLIGHT_INNER_CUTOFF = cos(12.5f * DEG2RAD);
     inline const float SPOTLIGHT_OUTER_CUTOFF = cos(17.5f * DEG2RAD);
 
@@ -30,10 +31,10 @@ namespace Config
     inline constexpr Vector3 TARMAC_POS   = {-8.0f, 0.0f, -22.0f};
     inline constexpr float TARMAC_WIDTH   = 26.0f;  // X span: [-21.0, +5.0]
     inline constexpr float TARMAC_DEPTH   = 14.0f;  // Z span: [-29.0, -15.0]
-    inline constexpr int TARMAC_COLS      = 13;     // >= 2 subdivisions along X (2.0 units/cell)
-    inline constexpr int TARMAC_ROWS      = 7;      // >= 2 subdivisions along Z (2.0 units/cell)
-    inline constexpr float TARMAC_TILE_U  = 6.5f;   // Repeats texture horizontally without stretching
-    inline constexpr float TARMAC_TILE_V  = 3.5f;   // Repeats texture vertically (matches 26:14 ratio)
+    inline constexpr int TARMAC_COLS      = 13;     // Subdivisions along X (2.0 units/cell)
+    inline constexpr int TARMAC_ROWS      = 7;      // Subdivisions along Z (2.0 units/cell)
+    inline constexpr float TARMAC_TILE_U  = 6.5f;   // Horizontal UV tiling
+    inline constexpr float TARMAC_TILE_V  = 3.5f;   // Vertical UV tiling (matches 26:14 aspect)
     inline const Color COLOUR_TARMAC      = (Color){90, 92, 96, 255};
 
     // Light Colours
@@ -42,7 +43,7 @@ namespace Config
     inline constexpr Vector3 SPOTLIGHT_COLOUR = {1.0f, 0.95f, 0.8f};
 
     // Drone Rendering
-    inline const Color COLOUR_GROUND = (Color) {0, 117, 44, 255};       // Dark Green
+    inline const Color COLOUR_GROUND = (Color){0, 117, 44, 255};        // Dark Green
     inline const Color COLOUR_CHASSIS = (Color){210, 200, 180, 255};    // Pale Sand / Bone
     inline const Color COLOUR_FRAME = (Color){40, 45, 35, 255};         // Deep Olive
     inline const Color COLOUR_MECHANICAL = (Color){120, 110, 100, 255}; // Muddy Steel
@@ -78,12 +79,13 @@ namespace Config
     inline constexpr Vector3 UNIT_VECTOR = {1.0f, 1.0f, 1.0f};  // Used for filling scaling transformations
 
     // Camera Control
-    inline constexpr Vector3 THIRD_PERSON_OFFSET = {0.0f, 2.5f, -5.0f}; // Camera position relative to drone position (Behind, above)
+    inline constexpr Vector3 THIRD_PERSON_OFFSET = {0.0f, 2.5f, -5.0f}; // Camera position relative to drone (behind, above)
     inline constexpr Vector3 THIRD_PERSON_TARGET = {0.0f, 0.0f, 0.0f};  // Point camera at drone (local origin)
-    inline constexpr float THIRD_PERSON_FOV = 45.0f;                    // Higher FOV for third person cam
-    inline constexpr Vector3 FIRST_PERSON_OFFSET = {0.0f, -0.5f, 0.0f};  // Camera position relative to drone position (Slightly below, technically inside chassis)
-    inline constexpr Vector3 FIRST_PERSON_TARGET = {0.0f, -1.0, 0.0f}; // Point camera directly down, slightly forward (so not parallel to camera's `up` dir)
-    inline constexpr float FIRST_PERSON_WIDTH = 1.0f;                  // Orthographic camera width for ground cam
+    inline constexpr float THIRD_PERSON_FOV = 45.0f;
+
+    inline constexpr Vector3 ORTHO_CAM_OFFSET = {0.0f, 0.05f, 0.0f};    // Inside chassis, clear of package tops
+    inline constexpr Vector3 ORTHO_CAM_TARGET = {0.0f, -1.0f, 0.0f};    // Point straight down
+    inline constexpr float ORTHO_CAM_FOVY = 4.2f;                       // World-unit span of the square ortho view
 
     // Collision
     inline constexpr float DRONE_LOCAL_HALF_X = 1.85f;  // 3.70 total width across rotors
@@ -104,7 +106,7 @@ namespace Config
     inline constexpr float AUTO_MOVE_SPEED    = 4.0f;  // Horizontal centering speed (units/sec)
     inline constexpr float AUTO_YAW_SPEED     = 90.0f; // Auto-rotation speed (deg/sec)
     inline constexpr float AUTO_DESCEND_SPEED = 2.5f;  // Auto-descent speed (units/sec)
-    inline constexpr float DETECT_MAX_HEIGHT  = 6.0f;  // Max height above package top for RED detection
+    inline constexpr float DETECT_MAX_HEIGHT  = 6.0f;  // Max height above package top for detection
     inline constexpr float DETECT_Z_MARGIN    = 0.20f; // Extra Z forgiveness for coarse positioning
-    inline constexpr float MIN_RELEASE_HEIGHT = 0.25f; // Min clearance above house roof to allow V drop
+    inline constexpr float MIN_RELEASE_HEIGHT = 0.25f; // Min clearance above house roof to allow drop
 }

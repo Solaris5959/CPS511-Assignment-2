@@ -159,73 +159,6 @@ void DrawTreeline(Model &cyl, Model &cone, const Matrix &worldRoot, Shader shade
     }
 }
 
-// Drawing on-screen controls scaling with screen size
-void DrawControls(bool show)
-{
-    float scale = (float)SCREEN_HEIGHT / 1080.0f;
-    if (scale < 1.0f) scale = 1.0f;
-
-    int headingSize = (int)(24 * scale);
-    int textSize = (int)(18 * scale);
-    int lineSpacing = (int)(26 * scale);
-    int sectionSpacing = (int)(36 * scale);
-    int padding = (int)(20 * scale);
-    int margin = (int)(15 * scale);
-
-    if (show)
-    {
-        int minWidth = (int)(350 * scale);
-        int panelWidth = (SCREEN_WIDTH * 0.25f > minWidth) ? (int)(SCREEN_WIDTH * 0.25f) : minWidth;
-        int panelHeight = (int)(SCREEN_HEIGHT * 0.92f);
-
-        DrawRectangle(margin, margin, panelWidth, panelHeight, Fade(BLACK, 0.85f));
-        DrawRectangleLines(margin, margin, panelWidth, panelHeight, RAYWHITE);
-
-        int startX = margin + padding;
-        int currentY = margin + padding;
-
-        DrawText("DRONE CONTROLS\n(Press 'H' to hide)", startX, currentY, headingSize, YELLOW);
-        currentY += sectionSpacing + lineSpacing;
-
-        DrawText("Flight & Gripper", startX, currentY, headingSize, RAYWHITE);
-        currentY += (headingSize + 5);
-        DrawText("- W/S/A/D: Move Horizontal", startX + padding, currentY, textSize, LIGHTGRAY);
-        currentY += lineSpacing;
-        DrawText("- R/F: Move Up / Down", startX + padding, currentY, textSize, LIGHTGRAY);
-        currentY += lineSpacing;
-        DrawText("- Q/E: Yaw Left / Right", startX + padding, currentY, textSize, LIGHTGRAY);
-        currentY += lineSpacing;
-        DrawText("- Z/X: Widen / Narrow Gripper", startX + padding, currentY, textSize, LIGHTGRAY);
-        currentY += lineSpacing;
-        DrawText("- G: Auto-Grab Package", startX + padding, currentY, textSize, LIGHTGRAY);
-        currentY += lineSpacing;
-        DrawText("- V: Drop Package on Roof", startX + padding, currentY, textSize, LIGHTGRAY);
-        currentY += lineSpacing;
-        DrawText("- Space: Turn Rotors On/Off", startX + padding, currentY, textSize, LIGHTGRAY);
-        currentY += lineSpacing;
-        DrawText("- F1 / Home: Reset Drone", startX + padding, currentY, textSize, LIGHTGRAY);
-        currentY += sectionSpacing;
-
-        DrawText("Camera & Debug", startX, currentY, headingSize, RAYWHITE);
-        currentY += (headingSize + 5);
-        DrawText("- C: Toggle Camera", startX + padding, currentY, textSize, LIGHTGRAY);
-        currentY += lineSpacing;
-        DrawText("- N: Switch Day/Night", startX + padding, currentY, textSize, LIGHTGRAY);
-        currentY += lineSpacing;
-        DrawText("- M: Toggle Spotlight", startX + padding, currentY, textSize, LIGHTGRAY);
-        currentY += lineSpacing;
-        DrawText("- B: Toggle OBB Wireframes", startX + padding, currentY, textSize, LIGHTGRAY);
-    }
-    else
-    {
-        int hintWidth = (int)(260 * scale);
-        int hintHeight = (int)(40 * scale);
-        DrawRectangle(margin, margin, hintWidth, hintHeight, Fade(BLACK, 0.85f));
-        DrawRectangleLines(margin, margin, hintWidth, hintHeight, RAYWHITE);
-        DrawText("Press 'H' to show controls", margin + (int)(15 * scale), margin + (int)(12 * scale), textSize, YELLOW);
-    }
-}
-
 void DrawPackageOutline(const package &pkg, Color color)
 {
     Vector3 baseHalf = Vector3Scale(pkg.getSize(), 0.5f);
@@ -234,6 +167,197 @@ void DrawPackageOutline(const package &pkg, Color color)
     {
         DrawRotatedBoxWireframe(pkg.getPosition(), Vector3Add(baseHalf, {pad, pad, pad}), rot, color);
     }
+}
+
+// Shared 3D scene pass used by both the orthographic inset camera and the main perspective camera
+void DrawWorldScene(Drone &drone,
+                    const std::vector<package> &packages,
+                    const std::vector<Building> &neighborhood,
+                    const std::vector<Collider> &frameColliders,
+                    const Vector3 &lightPos,
+                    int lightPosShadowLoc,
+                    int debugUVLoc,
+                    bool showPackageOutlines,
+                    bool showColliders)
+{
+    /* Model pass */
+    Matrix worldRoot = MatrixIdentity();
+
+    Matrix planeLocal = TRS({0, -0.01f, 0}, Vector3UnitY, 0, UNIT_VECTOR);
+    DrawModelWithWorldMatrix(planeModel, ParentChild(worldRoot, planeLocal), lighting, COLOUR_GROUND);
+    DrawGrid(64, 1.0f);
+
+    drone.Draw();
+
+    for (const auto &pkg : packages) pkg.Draw(worldRoot);
+
+    DrawNeighborhood(neighborhood, cubeModel, worldRoot, lighting);
+    DrawTreeline(cylModel, coneModel, worldRoot, lighting);
+
+    int uvMode = 0;
+    SetShaderValue(lighting, debugUVLoc, &uvMode, SHADER_UNIFORM_INT);
+
+    Matrix tarmacLocal = TRS({TARMAC_POS.x, -0.002f, TARMAC_POS.z}, Vector3UnitY, 0.0f, UNIT_VECTOR);
+    DrawModelWithWorldMatrix(tarmacModel, ParentChild(worldRoot, tarmacLocal), lighting, COLOUR_TARMAC);
+
+    /* Shadow pass */
+    SetShaderValue(shadows, lightPosShadowLoc, &lightPos, SHADER_UNIFORM_VEC3);
+
+    cubeModel.materials[0].shader  = shadows;
+    cylModel.materials[0].shader   = shadows;
+    coneModel.materials[0].shader  = shadows;
+    planeModel.materials[0].shader = shadows;
+
+    SHADOW_RENDER = true;
+    rlDisableDepthMask();
+    rlDisableBackfaceCulling();
+
+    drone.Draw();
+    for (const auto &pkg : packages) pkg.Draw(worldRoot);
+    DrawNeighborhood(neighborhood, cubeModel, worldRoot, lighting);
+    DrawTreeline(cylModel, coneModel, worldRoot, lighting);
+
+    SHADOW_RENDER = false;
+    rlEnableBackfaceCulling();
+    rlEnableDepthMask();
+
+    cubeModel.materials[0].shader  = lighting;
+    cylModel.materials[0].shader   = lighting;
+    coneModel.materials[0].shader  = lighting;
+    planeModel.materials[0].shader = lighting;
+
+    // RED/GREEN package outlines render only in the orthographic pickup camera
+    if (showPackageOutlines)
+    {
+        int highlightRedId = drone.isGrabbing() ? drone.getTargetPackageId() : drone.getDetectedPackageId();
+        if (highlightRedId >= 0 && highlightRedId < (int)packages.size())
+        {
+            DrawPackageOutline(packages[highlightRedId], RED);
+        }
+        int heldId = drone.getHeldPackageId();
+        if (heldId >= 0 && heldId < (int)packages.size())
+        {
+            DrawPackageOutline(packages[heldId], GREEN);
+        }
+    }
+
+    if (showColliders)
+    {
+        rlEnableWireMode();
+        Matrix tarmacWireLocal = TRS({TARMAC_POS.x, 0.005f, TARMAC_POS.z}, Vector3UnitY, 0.0f, UNIT_VECTOR);
+        DrawModelWithWorldMatrix(tarmacModel, ParentChild(worldRoot, tarmacWireLocal), lighting, LIME);
+        rlDisableWireMode();
+
+        for (const auto &c : frameColliders)
+        {
+            Color col = (c.type == ColliderType::Package) ? SKYBLUE
+                      : (c.isDeliveryRoof ? YELLOW : RED);
+            DrawOBBWireframe(c.obb, col);
+        }
+        DrawOBBWireframe(MakeDroneOuterOBB(drone.getPosition(), drone.getYawAngle()), LIME);
+        for (const auto &p : MakeDronePackageOBBs(drone.getPosition(), drone.getYawAngle(), drone.getGrabberExtension()))
+        {
+            DrawOBBWireframe(p, MAGENTA);
+        }
+    }
+}
+
+// Unified top-left panel: orthographic pickup camera viewport + collapsible controls drawer beneath it
+void DrawOrthoViewportAndControls(const RenderTexture2D &orthoTarget, const Drone &drone, bool showControls)
+{
+    const int margin  = 16;
+    const int headerH = 28;
+    const int viewW   = orthoTarget.texture.width;
+    const int viewH   = orthoTarget.texture.height;
+    const int panelX  = margin;
+    const int headerY = margin;
+    const int viewY   = headerY + headerH;
+
+    // Determine pickup indicator badge for the viewport header
+    const char *badgeText = nullptr;
+    Color badgeColor = RAYWHITE;
+    if (drone.isGrabbing())
+    {
+        badgeText = "GRABBING";
+        badgeColor = ORANGE;
+    }
+    else if (drone.getHeldPackageId() != -1)
+    {
+        badgeText = "SECURED";
+        badgeColor = GREEN;
+    }
+    else if (drone.getDetectedPackageId() != -1)
+    {
+        badgeText = "DETECTED";
+        badgeColor = RED;
+    }
+
+    // 1. Header bar
+    DrawRectangle(panelX, headerY, viewW, headerH, Fade(BLACK, 0.90f));
+    DrawText("PICKUP CAM (ORTHO)", panelX + 10, headerY + 6, 16, RAYWHITE);
+    if (badgeText)
+    {
+        int bw = MeasureText(badgeText, 15);
+        DrawText(badgeText, panelX + viewW - bw - 10, headerY + 7, 15, badgeColor);
+    }
+
+    // 2. Orthographic camera feed (negative source height flips OpenGL framebuffer Y)
+    Rectangle srcRect = {0.0f, 0.0f, (float)viewW, -(float)viewH};
+    DrawTextureRec(orthoTarget.texture, srcRect, {(float)panelX, (float)viewY}, WHITE);
+
+    // Subtle center crosshair to assist horizontal alignment over packages
+    int cx = panelX + viewW / 2;
+    int cy = viewY + viewH / 2;
+    DrawLine(cx - 10, cy, cx + 10, cy, Fade(RAYWHITE, 0.55f));
+    DrawLine(cx, cy - 10, cx, cy + 10, Fade(RAYWHITE, 0.55f));
+
+    // 3. Collapsible controls drawer docked directly under the viewport
+    const int drawerY = viewY + viewH;
+    int drawerH = 30;
+
+    if (showControls)
+    {
+        const int pad = 12;
+        const int lineH = 22;
+        const int headSize = 16;
+        const int textSize = 15;
+
+        const char *lines[] = {
+            "W/S/A/D : Move Horizontal",
+            "R / F   : Ascend / Descend",
+            "Q / E   : Yaw Left / Right",
+            "Z / X   : Widen / Narrow Gripper",
+            "G       : Auto-Grab (RED Outline)",
+            "V       : Drop Package on Roof",
+            "Space   : Rotors On / Off",
+            "F1/Home : Reset Drone",
+            "N / M   : Day-Night / Spotlight",
+            "B       : Toggle OBB Wireframes"
+        };
+        const int lineCount = (int)(sizeof(lines) / sizeof(lines[0]));
+        drawerH = pad * 2 + 24 + lineCount * lineH;
+
+        DrawRectangle(panelX, drawerY, viewW, drawerH, Fade(BLACK, 0.85f));
+        DrawText("CONTROLS  (Press 'H' to fold)", panelX + pad, drawerY + pad, headSize, YELLOW);
+
+        int y = drawerY + pad + 26;
+        for (int i = 0; i < lineCount; ++i)
+        {
+            DrawText(lines[i], panelX + pad + 6, y, textSize, LIGHTGRAY);
+            y += lineH;
+        }
+    }
+    else
+    {
+        DrawRectangle(panelX, drawerY, viewW, drawerH, Fade(BLACK, 0.85f));
+        DrawText("Press 'H' to unfold controls", panelX + 12, drawerY + 7, 15, YELLOW);
+    }
+
+    // 4. Clean unified outer border + internal dividers
+    Color borderCol = badgeText ? badgeColor : RAYWHITE;
+    DrawLine(panelX, viewY, panelX + viewW, viewY, RAYWHITE);
+    DrawLine(panelX, drawerY, panelX + viewW, drawerY, RAYWHITE);
+    DrawRectangleLinesEx({(float)panelX, (float)headerY, (float)viewW, (float)(headerH + viewH + drawerH)}, 2.0f, borderCol);
 }
 
 int main()
@@ -261,6 +385,9 @@ int main()
     tarmacModel.materials[0].shader = lighting;
 
     shadows = LoadShaderFromMemory(shadowVs, shadowFs);
+
+    // Offscreen render target for the on-drone orthographic camera
+    RenderTexture2D orthoTarget = LoadRenderTexture(ORTHO_VIEW_SIZE, ORTHO_VIEW_SIZE);
 
     // ---- Lighting uniforms ----
     Vector3 lightPos = {10.0f, 40.0f, 15.0f};
@@ -290,9 +417,9 @@ int main()
     Color skyColour = SKYBLUE;
     Vector3 currentLightColour = LIGHT_COLOUR_DAY;
 
+    // Main third-person chase camera + always-active on-drone orthographic pickup camera
     CameraManager thirdPersonCamera(THIRD_PERSON_OFFSET, THIRD_PERSON_TARGET, THIRD_PERSON_FOV, CAMERA_PERSPECTIVE);
-    CameraManager firstPersonCamera(FIRST_PERSON_OFFSET, FIRST_PERSON_TARGET, FIRST_PERSON_WIDTH, CAMERA_ORTHOGRAPHIC);
-    CameraManager *camera = &thirdPersonCamera;
+    CameraManager orthoPickupCamera(ORTHO_CAM_OFFSET, ORTHO_CAM_TARGET, ORTHO_CAM_FOVY, CAMERA_ORTHOGRAPHIC);
 
     // Initialize drone on the tarmac beside the packages
     Drone drone(DRONE_SPAWN_POS);
@@ -328,8 +455,6 @@ int main()
     while (!WindowShouldClose())
     {
         /* Update Variables */
-        if (IsKeyPressed(KEY_C))
-            camera = (camera == &thirdPersonCamera) ? &firstPersonCamera : &thirdPersonCamera;
         if (IsKeyPressed(KEY_N)) isNight = !isNight;
         if (IsKeyPressed(KEY_M)) spotlightOn = !spotlightOn;
         if (IsKeyPressed(KEY_H)) showControls = !showControls;
@@ -356,12 +481,14 @@ int main()
                 packages[i].updateFall(dt, frameColliders, i);
         }
 
-        camera->update(drone.getPosition(), drone.getYawAngle());
-        Vector3 currentCamPosition = camera->getCamera().position;
+        // Update both cameras from the drone's current position and yaw
+        Vector3 dronePos = drone.getPosition();
+        float droneYaw = drone.getYawAngle();
+        thirdPersonCamera.update(dronePos, droneYaw);
+        orthoPickupCamera.update(dronePos, droneYaw);
 
-        // Update lighting shader uniforms
+        // Update shared lighting uniforms
         SetShaderValue(lighting, lightPosLoc, &lightPos, SHADER_UNIFORM_VEC3);
-        SetShaderValue(lighting, viewPosLoc, &currentCamPosition, SHADER_UNIFORM_VEC3);
         SetShaderValue(lighting, ambientLoc, &ambientIntensity, SHADER_UNIFORM_FLOAT);
         SetShaderValue(lighting, specularLoc, &SPECULAR_STRENGTH, SHADER_UNIFORM_FLOAT);
         SetShaderValue(lighting, shininessLoc, &SHININESS, SHADER_UNIFORM_FLOAT);
@@ -370,17 +497,14 @@ int main()
         SetShaderValue(lighting, spotInnerLoc, &SPOTLIGHT_INNER_CUTOFF, SHADER_UNIFORM_FLOAT);
         SetShaderValue(lighting, spotOuterLoc, &SPOTLIGHT_OUTER_CUTOFF, SHADER_UNIFORM_FLOAT);
 
-        Vector3 dronePos = drone.getPosition();
-
         Matrix tiltMatrix  = MatrixRotate(Vector3UnitX, 20.0f * DEG2RAD);
-        Matrix yawMatrix   = MatrixRotate(Vector3UnitY, drone.getYawAngle() * DEG2RAD);
+        Matrix yawMatrix   = MatrixRotate(Vector3UnitY, droneYaw * DEG2RAD);
         Matrix pitchMatrix = MatrixRotate(Vector3UnitX, drone.getPitchAngle() * DEG2RAD);
         Matrix rollMatrix  = MatrixRotate(Vector3UnitZ, drone.getRollAngle() * DEG2RAD);
 
         Matrix transform = MatrixMultiply(tiltMatrix, rollMatrix);
         transform = MatrixMultiply(transform, pitchMatrix);
         transform = MatrixMultiply(transform, yawMatrix);
-
         Vector3 droneForward = Vector3Transform(Vector3UnitZ, transform);
 
         if (!spotlightOn)
@@ -396,93 +520,35 @@ int main()
         SetShaderValue(lighting, spotPosLoc, &dronePos, SHADER_UNIFORM_VEC3);
         SetShaderValue(lighting, spotDirLoc, &droneForward, SHADER_UNIFORM_VEC3);
 
-        /* Draw */
+        /* Render Pass 1: On-Drone Orthographic Camera -> RenderTexture2D (with RED/GREEN outlines) */
+        Vector3 orthoCamPos = orthoPickupCamera.getCamera().position;
+        SetShaderValue(lighting, viewPosLoc, &orthoCamPos, SHADER_UNIFORM_VEC3);
+
+        BeginTextureMode(orthoTarget);
+            ClearBackground(skyColour);
+            BeginMode3D(orthoPickupCamera.getCamera());
+                DrawWorldScene(drone, packages, neighborhood, frameColliders,
+                               lightPos, lightPosShadowLoc, debugUVLoc,
+                               true, showColliders);
+            EndMode3D();
+        EndTextureMode();
+
+        /* Render Pass 2: Main Window Third-Person View (no package outlines) */
+        Vector3 mainCamPos = thirdPersonCamera.getCamera().position;
+        SetShaderValue(lighting, viewPosLoc, &mainCamPos, SHADER_UNIFORM_VEC3);
+
         BeginDrawing();
             ClearBackground(skyColour);
-            BeginMode3D(camera->getCamera());
-
-                /* Model pass */
-                Matrix worldRoot = MatrixIdentity();
-
-                Matrix planeLocal = TRS({0, -0.01f, 0}, Vector3UnitY, 0, UNIT_VECTOR);
-                DrawModelWithWorldMatrix(planeModel, ParentChild(worldRoot, planeLocal), lighting, COLOUR_GROUND);
-                DrawGrid(64, 1.0f);
-
-                drone.Draw();
-
-                for (const auto &pkg : packages) pkg.Draw(worldRoot);
-
-                DrawNeighborhood(neighborhood, cubeModel, worldRoot, lighting);
-                DrawTreeline(cylModel, coneModel, worldRoot, lighting);
-
-                int uvMode = 0;
-                SetShaderValue(lighting, debugUVLoc, &uvMode, SHADER_UNIFORM_INT);
-
-                Matrix tarmacLocal = TRS({TARMAC_POS.x, -0.002f, TARMAC_POS.z}, Vector3UnitY, 0.0f, UNIT_VECTOR);
-                DrawModelWithWorldMatrix(tarmacModel, ParentChild(worldRoot, tarmacLocal), lighting, COLOUR_TARMAC);
-
-                /* Shadow pass */
-                SetShaderValue(shadows, lightPosShadowLoc, &lightPos, SHADER_UNIFORM_VEC3);
-
-                cubeModel.materials[0].shader  = shadows;
-                cylModel.materials[0].shader   = shadows;
-                coneModel.materials[0].shader  = shadows;
-                planeModel.materials[0].shader = shadows;
-
-                SHADOW_RENDER = true;
-                rlDisableDepthMask();
-                rlDisableBackfaceCulling();
-
-                drone.Draw();
-                for (const auto &pkg : packages) pkg.Draw(worldRoot);
-                DrawNeighborhood(neighborhood, cubeModel, worldRoot, lighting);
-                DrawTreeline(cylModel, coneModel, worldRoot, lighting);
-
-                SHADOW_RENDER = false;
-                rlEnableBackfaceCulling();
-                rlEnableDepthMask();
-
-                cubeModel.materials[0].shader  = lighting;
-                cylModel.materials[0].shader   = lighting;
-                coneModel.materials[0].shader  = lighting;
-                planeModel.materials[0].shader = lighting;
-
-                // Package state outlines: RED when detected/grabbing, GREEN when secured
-                int highlightRedId = drone.isGrabbing() ? drone.getTargetPackageId() : drone.getDetectedPackageId();
-                if (highlightRedId >= 0 && highlightRedId < (int)packages.size())
-                {
-                    DrawPackageOutline(packages[highlightRedId], RED);
-                }
-                int heldId = drone.getHeldPackageId();
-                if (heldId >= 0 && heldId < (int)packages.size())
-                {
-                    DrawPackageOutline(packages[heldId], GREEN);
-                }
-
-                if (showColliders)
-                {
-                    rlEnableWireMode();
-                    Matrix tarmacWireLocal = TRS({TARMAC_POS.x, 0.005f, TARMAC_POS.z}, Vector3UnitY, 0.0f, UNIT_VECTOR);
-                    DrawModelWithWorldMatrix(tarmacModel, ParentChild(worldRoot, tarmacWireLocal), lighting, LIME);
-                    rlDisableWireMode();
-
-                    for (const auto &c : frameColliders)
-                    {
-                        Color col = (c.type == ColliderType::Package) ? SKYBLUE
-                                  : (c.isDeliveryRoof ? YELLOW : RED);
-                        DrawOBBWireframe(c.obb, col);
-                    }
-                    DrawOBBWireframe(MakeDroneOuterOBB(drone.getPosition(), drone.getYawAngle()), LIME);
-                    for (const auto &p : MakeDronePackageOBBs(drone.getPosition(), drone.getYawAngle(), drone.getGrabberExtension()))
-                    {
-                        DrawOBBWireframe(p, MAGENTA);
-                    }
-                }
-
+            BeginMode3D(thirdPersonCamera.getCamera());
+                DrawWorldScene(drone, packages, neighborhood, frameColliders,
+                               lightPos, lightPosShadowLoc, debugUVLoc,
+                               false, showColliders);
             EndMode3D();
 
-            DrawControls(showControls);
+            /* HUD: Ortho Inset Viewport + Folded Controls Drawer */
+            DrawOrthoViewportAndControls(orthoTarget, drone, showControls);
 
+            /* Bottom Status Banner */
             const char *statusText = nullptr;
             Color statusColor = RAYWHITE;
 
@@ -530,6 +596,7 @@ int main()
         EndDrawing();
     }
 
+    UnloadRenderTexture(orthoTarget);
     UnloadModel(cubeModel);
     UnloadModel(cylModel);
     UnloadModel(coneModel);
