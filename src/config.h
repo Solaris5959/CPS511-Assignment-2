@@ -83,8 +83,8 @@ namespace Config
     inline constexpr Vector3 THIRD_PERSON_TARGET = {0.0f, 0.0f, 0.0f};  // Point camera at drone (local origin)
     inline constexpr float THIRD_PERSON_FOV = 45.0f;
 
-    inline constexpr Vector3 ORTHO_CAM_OFFSET = {0.0f, 0.05f, 0.0f};    // Inside chassis, clear of package tops
-    inline constexpr Vector3 ORTHO_CAM_TARGET = {0.0f, -1.0f, 0.0f};    // Point straight down
+    inline constexpr Vector3 ORTHO_CAM_OFFSET = {0.0f, 1.2f, 0.0f};     // Above max tilted skid height
+    inline constexpr Vector3 ORTHO_CAM_TARGET = {0.0f, 0.0f, 0.0f};     // Point straight down
     inline constexpr float ORTHO_CAM_FOVY = 4.2f;                       // World-unit span of the square ortho view
 
     // Collision

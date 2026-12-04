@@ -185,9 +185,9 @@ void DrawWorldScene(Drone &drone,
 
     Matrix planeLocal = TRS({0, -0.01f, 0}, Vector3UnitY, 0, UNIT_VECTOR);
     DrawModelWithWorldMatrix(planeModel, ParentChild(worldRoot, planeLocal), lighting, COLOUR_GROUND);
-    DrawGrid(64, 1.0f);
+    // DrawGrid(64, 1.0f);
 
-    drone.Draw();
+    drone.Draw(showPackageOutlines);
 
     for (const auto &pkg : packages) pkg.Draw(worldRoot);
 

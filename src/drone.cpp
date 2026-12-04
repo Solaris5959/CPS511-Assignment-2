@@ -694,7 +694,7 @@ void Drone::updatePosition(const std::vector<Collider> &colliders, const std::ve
         velocity.y = (velocity.y / decayMultiplier);
 }
 
-void Drone::Draw()
+void Drone::Draw(bool grabbersOnly)
 {
     Matrix rotPitch = MatrixRotateX(pitchAngle * DEG2RAD);
     Matrix rotRoll  = MatrixRotateZ(rollAngle * DEG2RAD);
@@ -704,10 +704,13 @@ void Drone::Draw()
     Matrix translation = MatrixTranslate(position.x, position.y, position.z);
     Matrix droneWorld = MatrixMultiply(combinedRotation, translation);
 
-    DrawChassis(droneWorld);
-    DrawExoFrame(droneWorld);
     DrawGrabbers(droneWorld, grabberExtension);
-    DrawArmsAndRotors(droneWorld);
+    if (!grabbersOnly)
+    {
+        DrawChassis(droneWorld);
+        DrawExoFrame(droneWorld);
+        DrawArmsAndRotors(droneWorld);
+    }
 }
 
 void Drone::DrawChassis(const Matrix &droneWorld)

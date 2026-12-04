@@ -282,6 +282,8 @@ public:
      * \see DrawExoFrame(const Matrix &droneWorld)
      * \see DrawGrabbers(const Matrix &droneWorld, float grabberExtension)
      * \see DrawArmsAndRotors(const Matrix &droneWorld)
+     * 
+     * \param grabbersOnly Flag for self-culling in orthographic camera
      */
-    void Draw();
+    void Draw(bool grabbersOnly = false);
 };
